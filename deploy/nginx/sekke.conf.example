@@ -1,0 +1,85 @@
+# Host Nginx site for Sekke in "behind an existing reverse proxy" mode.
+# Nginx terminates TLS (Let's Encrypt via certbot) and proxies to Caddy on 127.0.0.1:8088
+# (docker-compose.behind-proxy.yml). Caddy adds the security headers and the proxy secret.
+#
+# Install (replace sekke.example.com everywhere with your domain; see README for the full steps):
+#   sudo apt-get install -y certbot python3-certbot-nginx
+#   # 1. Get the certificate first (needs DNS pointing here; on Cloudflare use DNS only / grey
+#   #    cloud). The nginx plugin answers the HTTP-01 challenge on port 80 temporarily:
+#   sudo certbot certonly --nginx -d sekke.example.com --deploy-hook "systemctl reload nginx"
+#   # 2. Install this site:
+#   sudo cp deploy/nginx/sekke.conf.example /etc/nginx/sites-available/sekke.conf
+#   sudo sed -i 's/sekke\.example\.com/your.domain/g' /etc/nginx/sites-available/sekke.conf
+#   sudo ln -s /etc/nginx/sites-available/sekke.conf /etc/nginx/sites-enabled/sekke.conf
+#   sudo nginx -t && sudo systemctl reload nginx
+#   # 3. Renewal is automatic (certbot.timer); check it with:
+#   sudo certbot renew --dry-run
+#
+# If you changed CADDY_HOST_PORT in .env, change 8088 below as well.
+
+# WebSocket / upgrade support. Prefixed name so it cannot clash with a map of another site.
+map $http_upgrade $sekke_connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# Plain HTTP: redirect to HTTPS. certbot's nginx plugin adds its ACME challenge location here
+# temporarily during issuance and renewals.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name sekke.example.com;
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    # Nginx >= 1.25.1 prefers "listen 443 ssl;" plus "http2 on;". This form works on the
+    # versions shipped with Ubuntu 22.04 (1.18) and 24.04 (1.24).
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name sekke.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/sekke.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/sekke.example.com/privkey.pem;
+    # Written by python3-certbot-nginx on its first run.
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    server_tokens off;
+
+    # Larger than the app's 5 MB statement limit and Caddy's 10 MB cap, so those produce the
+    # error messages, not Nginx.
+    client_max_body_size 20m;
+
+    # Security headers (HSTS, nosniff, X-Frame-Options, Referrer-Policy) and the CSP come from
+    # Caddy and the app. Do not add them here: they would be sent twice.
+
+    location / {
+        # Caddy, published on loopback only by docker-compose.behind-proxy.yml.
+        proxy_pass http://127.0.0.1:8088;
+        proxy_http_version 1.1;
+
+        # Caddy routes on Host and the app checks Origin against https://<Host>.
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Overwrite (do not append to) any client-supplied value: the client IP is the peer
+        # Nginx sees. Caddy trusts this header only from this host. If you put a CDN in front
+        # of Nginx, set the real client IP with the realip module first.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        # Never pass a client's copy of the proxy secret on (Caddy overwrites it anyway).
+        proxy_set_header X-Sekke-Proxy-Auth "";
+
+        # WebSocket / upgrade.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $sekke_connection_upgrade;
+
+        # Let streamed (React Suspense) responses through without waiting for the whole body.
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+}

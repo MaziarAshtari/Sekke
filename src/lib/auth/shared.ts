@@ -89,6 +89,36 @@ export function isFromTrustedProxy(headers: Headers, proxySecret: string | undef
   return presented !== null && constantTimeEqual(presented, proxySecret);
 }
 
+const FORWARDED_PROTOS = new Set(["http", "https"]);
+// host[:port] or [ipv6][:port]; anything else in X-Forwarded-Host is ignored.
+const HOST_PATTERN = /^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i;
+
+/** First element of a possibly comma-joined forwarding header, trimmed and lower-cased. */
+function firstForwardedValue(value: string | null): string | null {
+  const first = value?.split(",")[0]?.trim().toLowerCase();
+  return first ? first : null;
+}
+
+/**
+ * Public origin (`proto://host`) of a request, for the CSRF origin check and the CSP.
+ * X-Forwarded-Proto/Host are used only for requests carrying Caddy's proxy secret. In both
+ * deployment modes Caddy forwards the original scheme and host: standalone it terminates TLS
+ * itself; behind an existing reverse proxy (Nginx) it passes on that proxy's headers, which it
+ * trusts only from the Docker host gateway / loopback. Malformed values fall back to `fallback`.
+ */
+export function publicRequestOrigin(
+  headers: Headers,
+  fallback: { protocol: string; host: string },
+  proxySecret: string | undefined,
+): string {
+  const trusted = isFromTrustedProxy(headers, proxySecret);
+  const fwdProto = trusted ? firstForwardedValue(headers.get("x-forwarded-proto")) : null;
+  const fwdHost = trusted ? firstForwardedValue(headers.get("x-forwarded-host")) : null;
+  const proto = fwdProto && FORWARDED_PROTOS.has(fwdProto) ? fwdProto : fallback.protocol.replace(/:$/, "");
+  const host = fwdHost && HOST_PATTERN.test(fwdHost) ? fwdHost : (headers.get("host") ?? fallback.host);
+  return `${proto}://${host}`;
+}
+
 /**
  * Client IP for rate limiting. X-Forwarded-For is honoured only for requests proven to come
  * from Caddy (which replaces any client-supplied X-Forwarded-For with the real peer address).

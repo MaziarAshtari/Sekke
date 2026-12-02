@@ -393,3 +393,49 @@ implementation and presented for review in the milestone PR).
   tab links, visible focus rings on custom links, labeled charts (`role="img"` with a Persian
   description), labeled heatmap cells and legend, `aria-live` status on the push switch.
   *(implementation, M5)*
+
+## Deployment behind an existing reverse proxy
+
+- **Second supported deployment mode: host Nginx terminates TLS, Caddy stays in the stack.**
+  `docker-compose.behind-proxy.yml` (an override on top of `docker-compose.yml`) replaces Caddy's
+  ports with `127.0.0.1:${CADDY_HOST_PORT:-8088}:80` (`ports: !override`, so 80/443 are never
+  published) and mounts `Caddyfile.behind-proxy`, which serves plain HTTP for `DOMAIN` with
+  `auto_https off`. Caddy is kept rather than pointing Nginx at the app, so the proxy secret, the
+  `X-Forwarded-*` handling and the security headers stay in one place for both modes and the app
+  sees identical requests. The default standalone mode is unchanged. `DOMAIN` is reused for the
+  site name (no new variable). *(owner + implementation, behind-proxy)*
+- **Forwarding headers are trusted only from the Docker host gateway and loopback.** The override
+  pins the `web` network to `SEKKE_WEB_SUBNET` / `SEKKE_WEB_GATEWAY` (default `172.31.250.0/24`,
+  gateway `.1`) because connections from the host to the published port reach Caddy from that
+  gateway; Caddy's `servers > trusted_proxies static` lists that `/32`, `127.0.0.1/32` and `::1/128`
+  (not `private_ranges`, which would include the app container and any LAN). With
+  `trusted_proxies_strict` the client IP is read from the right of `X-Forwarded-For`, and Caddy
+  passes the app exactly one address (`header_up X-Forwarded-For {client_ip}`), because the app's
+  rate limiter uses the last entry and would otherwise see the gateway for everyone. Untrusted
+  sources get `X-Forwarded-*` replaced as in standalone mode. Any process on the host can reach the
+  loopback port; this mode trusts the host, like the Nginx running on it.
+  *(owner + implementation, behind-proxy)*
+- **The proxy secret and all security headers are unchanged in this mode.** Caddy still overwrites
+  `X-Sekke-Proxy-Auth` and sends HSTS, `nosniff`, `X-Frame-Options`, `Referrer-Policy` and removes
+  `Server`; the CSP still comes from the app. Nginx must not add them again. *(owner, behind-proxy)*
+- **CSRF origin behind Nginx.** The app builds the request origin from `X-Forwarded-Proto` /
+  `X-Forwarded-Host` (only with the proxy secret), so with Nginx sending `https` and the public host
+  the origin is `https://DOMAIN`; `APP_URL=https://DOMAIN` is accepted as well. The logic moved to a
+  pure `publicRequestOrigin` in `src/lib/auth/shared.ts` (unit-tested), which now uses only the
+  first value of a comma-joined header and ignores protocols other than `http`/`https` and
+  malformed hosts. *(implementation, behind-proxy)*
+- **Example Nginx site** (`deploy/nginx/sekke.conf.example`): HTTP → HTTPS redirect, `proxy_pass
+  http://127.0.0.1:8088`, `Host` / `X-Forwarded-Host` = `$host`, `X-Forwarded-Proto` = `$scheme`,
+  `X-Forwarded-For` = `$remote_addr` (overwritten, never appended), client copies of
+  `X-Sekke-Proxy-Auth` cleared, WebSocket upgrade via a prefixed `map`, `client_max_body_size 20m`,
+  `proxy_buffering off` for streamed responses, `listen 443 ssl http2` (works on Ubuntu's Nginx 1.18
+  and 1.24; newer versions print a deprecation warning). Certificates come from
+  `certbot certonly --nginx` with a reload deploy hook. Cloudflare records must be DNS only (grey
+  cloud) so the HTTP-01 challenge and the real client IPs reach the server.
+  *(owner + implementation, behind-proxy)*
+- **Port guard is a Node script** (`scripts/check-compose-ports.mjs`, unit-tested) instead of the
+  `jq` one-liner, so it runs the same locally on Windows and in CI. Standalone: only `caddy` may
+  publish ports. With `--loopback-only` (used for the merged override config) every published port
+  must also be bound to `127.0.0.1`. The local Docker checks now also include
+  `docker compose -f docker-compose.yml -f docker-compose.behind-proxy.yml config --quiet` and the
+  loopback-only guard. *(owner + implementation, behind-proxy)*

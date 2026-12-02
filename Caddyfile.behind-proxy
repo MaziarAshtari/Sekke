@@ -1,0 +1,48 @@
+# Caddy config for the "behind an existing reverse proxy" mode (docker-compose.behind-proxy.yml).
+# Host Nginx terminates TLS and proxies to 127.0.0.1:${CADDY_HOST_PORT}; Caddy serves plain HTTP
+# and still adds the proxy secret and the security headers. See README, "Behind an existing
+# reverse proxy (Nginx)".
+{
+	# TLS ends at Nginx: no certificates, no HTTP->HTTPS redirect, no ports 443/80 on the host.
+	auto_https off
+
+	servers {
+		# Only Nginx may set X-Forwarded-For/-Proto/-Host. Connections from the host to the
+		# published 127.0.0.1 port arrive from the `web` network's gateway (pinned in the
+		# override); loopback is listed for setups without the Docker port proxy. Requests from
+		# anywhere else get these headers replaced, exactly as in standalone mode.
+		trusted_proxies static {$TRUSTED_PROXY_GATEWAY}/32 127.0.0.1/32 ::1/128
+		# Take the client IP from the right of X-Forwarded-For (the address Nginx saw), never
+		# from a value a client prepended.
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+http://{$DOMAIN} {
+	encode zstd gzip
+
+	# Bank statements are small; cap request bodies generously.
+	request_body {
+		max_size 10MB
+	}
+
+	# Same headers as standalone mode. HSTS is sent although this hop is HTTP: browsers only
+	# ever see the response over Nginx's HTTPS, and they ignore HSTS on plain HTTP anyway.
+	# Do not add these headers in Nginx as well (they would be duplicated).
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy app:3000 {
+		# Overwrites any client-supplied copy; the app trusts X-Forwarded-* only with it.
+		header_up X-Sekke-Proxy-Auth {$PROXY_SECRET}
+		# Pass exactly one address: the client IP Caddy derived above (Nginx's peer for trusted
+		# requests, the direct peer otherwise). The app's rate limiter reads the last entry.
+		header_up X-Forwarded-For {client_ip}
+	}
+}
