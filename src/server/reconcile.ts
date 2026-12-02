@@ -230,7 +230,12 @@ export type AnalyzedRow = {
   match: { type: "expense" | "income"; id: string; kind: string; title: string | null; date: DayKey } | null;
 };
 
-export type Analysis = { rows: AnalyzedRow[]; errors: RowError[] };
+export type Analysis = {
+  rows: AnalyzedRow[];
+  errors: RowError[];
+  /** Rows whose automatic match was undone (keys in `unmatch` that really had a match). */
+  undone: number;
+};
 
 /**
  * Parse, skip known rows and match the rest. `unmatch` lists row keys whose automatic match the user
@@ -281,8 +286,10 @@ async function analyzeRows(rows: SheetRows, mapping: ColumnMapping, db: Tx | Ret
   const matches = matchRows(fresh, candidates);
   const byId = new Map(candidates.map((c) => [c.id, c]));
 
+  const undone = fresh.filter((r) => unmatch.has(r.key) && matches.has(r.key)).length;
   return {
     errors,
+    undone,
     rows: withKeys.map((r) => {
       const matchId = unmatch.has(r.key) ? undefined : matches.get(r.key);
       const c = matchId ? byId.get(matchId)! : null;
@@ -484,7 +491,7 @@ export async function commitImport(
           funCoins: plan.funCoins,
           referenceAmount: plan.reference.amount,
           skippedRowErrors: analysis.errors.length,
-          matchesUndone: unmatch.length,
+          matchesUndone: analysis.undone,
         },
       });
       return { imported, duplicates, funCoins: plan.funCoins };
