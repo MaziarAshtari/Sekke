@@ -6,6 +6,8 @@ import { addDays, dayKeyOf, formatJalaliDay } from "@/lib/time";
 import { requireSession } from "@/server/auth/session";
 import { getPendingSettings, getSettings } from "@/server/settings";
 import { SettingsForm } from "./settings-form";
+import { PushSettings } from "@/components/settings/push-settings";
+import { pushConfig } from "@/lib/env";
 
 export const metadata: Metadata = { title: "تنظیمات" };
 
@@ -29,6 +31,7 @@ export default async function SettingsPage() {
           </AlertDescription>
         </Alert>
       ) : null}
+      <PushSettings publicKey={pushConfig()?.publicKey ?? null} />
       <SettingsForm values={pending?.values ?? current} current={current} />
     </div>
   );

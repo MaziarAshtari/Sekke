@@ -11,9 +11,15 @@ import { leisureZeroAt, liveLeisureBalance } from "@/lib/rules/leisure";
 import { alertOnce, notify, playChime } from "@/lib/client/alerts";
 import { formatCoins, formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { timerNotification, type TimerNotificationKind } from "@/lib/notifications";
 import { confirmLeisureAction, stopTimerAction } from "@/app/(app)/timer-actions";
 import type { ActiveTimerDTO } from "@/server/day";
 import { formatClock, useServerNow } from "./use-clock";
+
+function notifyTimer(kind: TimerNotificationKind, entryId: string, runningMinutes?: number) {
+  const n = timerNotification(kind, entryId, runningMinutes);
+  notify(n.title, n.body, n.tag);
+}
 
 // Alerts for events older than this (e.g. after reopening the app hours later) are skipped.
 const STALE_MS = 5 * MINUTE;
@@ -61,12 +67,12 @@ export function TimerWatcher({
       window.setTimeout(() => setDebtAlertFor(activeId), 0);
       if (stale) return;
       playChime("debt");
-      notify("سکه‌هایتان تمام شد", "از این لحظه زمان تفریح بدهی سکه می‌شود.", `leisure-${activeId}`);
+      notifyTimer("leisure", activeId);
       return;
     }
     playChime(event.kind);
     if (event.kind === "session") {
-      notify("جلسهٔ تمرکز تمام شد", "خلاصهٔ جلسه را بنویسید و استراحت کنید.", `session-${activeId}`);
+      notifyTimer("session", activeId);
       if (pathname !== "/timer") {
         toast.success("جلسهٔ تمرکز تمام شد", {
           duration: Infinity,
@@ -74,7 +80,7 @@ export function TimerWatcher({
         });
       }
     } else {
-      notify("استراحت تمام شد", "وقت جلسهٔ بعدی است؛ از اینجا به بعد اتلاف ثبت می‌شود.", `break-${activeId}`);
+      notifyTimer("break", activeId);
       toast.warning("استراحت تمام شد", { description: "از اینجا به بعد اتلاف ثبت می‌شود." });
     }
   }, [activeId, event, now, pathname, router]);
@@ -106,8 +112,7 @@ export function TimerWatcher({
   const checkDue = checkKey !== null && now >= checkAt!;
   useEffect(() => {
     if (!checkDue || !checkKey || !alertOnce(checkKey)) return;
-    const hours = formatDuration((now - active!.startedAt) / MINUTE);
-    notify("هنوز در تفریح هستید؟", `تایمر تفریح ${hours} است که روشن است و همچنان سکه کم می‌کند.`, `leisure-check-${activeId}`);
+    notifyTimer("leisure-check", activeId!, (now - active!.startedAt) / MINUTE);
     if (now - checkAt! <= STALE_MS) playChime("debt");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per due check
   }, [checkDue, checkKey]);

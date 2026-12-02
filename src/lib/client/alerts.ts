@@ -1,5 +1,7 @@
 "use client";
 
+import { pushFlag } from "@/lib/client/push";
+
 /**
  * Sound and browser-notification alerts for timer events.
  * Sounds are synthesized with the Web Audio API (no audio files, CSP-friendly).
@@ -67,16 +69,28 @@ export async function requestNotifications(): Promise<NotificationState> {
   }
 }
 
+/**
+ * Show a notification from the open tab. Skipped when this device receives the same alert as
+ * a server push (see lib/client/push.ts). Uses the service worker when there is one, since
+ * some mobile browsers (e.g. Chrome on Android) only allow notifications from it.
+ */
 export function notify(title: string, body: string, tag: string) {
-  if (notificationState() !== "granted") return;
+  if (notificationState() !== "granted" || pushFlag()) return;
+  const options: NotificationOptions = { body, tag, icon: "/icons/icon-192.png", lang: "fa", dir: "rtl" };
+  if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
+    void navigator.serviceWorker.ready
+      .then((reg) => reg.showNotification(title, { ...options, data: { url: "/timer" } }))
+      .catch(() => undefined);
+    return;
+  }
   try {
-    const n = new Notification(title, { body, tag, icon: "/icon.svg", lang: "fa", dir: "rtl" });
+    const n = new Notification(title, options);
     n.onclick = () => {
       window.focus();
       n.close();
     };
   } catch {
-    // Some mobile browsers only allow notifications from a service worker (added with the PWA).
+    // Notifications are not available in this context.
   }
 }
 
