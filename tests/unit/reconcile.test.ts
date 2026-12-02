@@ -93,6 +93,8 @@ describe("Blu statement fixture", () => {
       amount: 40_000_000,
       direction: "CREDIT",
       balance: 41_200_000,
+      rawAmount: 400_000_000,
+      rawBalance: 412_000_000,
     });
     expect(parsed[1]).toMatchObject({ direction: "DEBIT", amount: 850_000 });
     // The totals line has an amount but no date.
@@ -123,16 +125,14 @@ describe("Blu statement fixture", () => {
 });
 
 describe("duplicate prevention (fingerprints)", () => {
-  const row = (over: Partial<StatementRow> = {}): StatementRow => ({
-    rowNumber: 1,
-    date: "2026-12-01",
-    time: null,
-    description: "خرید",
-    amount: 150_000,
-    direction: "DEBIT",
-    balance: null,
-    ...over,
-  });
+  const row = (over: Partial<StatementRow> = {}): StatementRow => {
+    const r = { rowNumber: 1, date: "2026-12-01", time: null, description: "خرید", amount: 150_000, direction: "DEBIT" as const, balance: null, ...over };
+    return {
+      rawAmount: (r.direction === "DEBIT" ? -10 : 10) * r.amount,
+      rawBalance: r.balance === null ? null : r.balance * 10,
+      ...r,
+    };
+  };
   const fps = (rows: StatementRow[]) => withOccurrences(rows).map((r) => rowFingerprint("blu", r.identity));
 
   it("is a stable SHA-256 hex digest", () => {
@@ -166,8 +166,33 @@ describe("duplicate prevention (fingerprints)", () => {
     expect(twice).toEqual(once);
   });
 
-  it("ignores formatting differences in descriptions", () => {
-    expect(fps([row({ description: "خريد  كافه" })])).toEqual(fps([row({ description: "خرید کافه" })]));
+  it("uses only date, time, signed amount and balance", () => {
+    const base = fps([row({ time: "10:00", balance: 900_000 })])[0];
+    expect(fps([row({ time: "10:00", balance: 900_000, description: "something else" })])[0]).toBe(base);
+    expect(fps([row({ time: "10:01", balance: 900_000 })])[0]).not.toBe(base);
+    expect(fps([row({ time: "10:00", balance: 900_001 })])[0]).not.toBe(base);
+    expect(fps([row({ time: "10:00", balance: 900_000, amount: 150_001 })])[0]).not.toBe(base);
+    // Same number, other direction.
+    expect(fps([row({ time: "10:00", balance: 900_000, direction: "CREDIT" })])[0]).not.toBe(base);
+    expect(fps([row({ time: "10:00", balance: 900_000, date: "2026-12-02" })])[0]).not.toBe(base);
+  });
+
+  it("does not change when the description column or the Rial/Toman selector changes", async () => {
+    const rows = (await readSheet(await buildBluSampleXlsx())) as SheetRows;
+    const original = guessMapping(headersOf(rows, 3), 3);
+    const reference = fps(normalizeRows(rows, original).rows);
+    const variants = [
+      { ...original, description: null },
+      { ...original, description: { index: 0, header: headersOf(rows, 3)[0] } },
+      { ...original, unit: "TOMAN" as const },
+      { ...original, unit: "TOMAN" as const, description: null },
+    ];
+    for (const mapping of variants) {
+      const parsed = normalizeRows(rows, mapping).rows;
+      expect(fps(parsed)).toEqual(reference);
+    }
+    // The unit still changes the stored amount; only the fingerprint ignores it.
+    expect(normalizeRows(rows, variants[2]).rows[1].amount).toBe(8_500_000);
   });
 });
 

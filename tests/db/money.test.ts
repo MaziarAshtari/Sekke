@@ -101,6 +101,35 @@ describe.skipIf(!url)("money and reconciliation", () => {
 
     await money.deleteMoneyEntry("expense", e.id);
     expect(await ledger.getBalance()).toBeCloseTo(50, 2);
+    // The original charge stays; a compensating row references it; the deletion is audited.
+    const charge = await db.ledgerEntry.findUniqueOrThrow({ where: { dedupeKey: `fun:${e.id}` } });
+    expect(Number(charge.delta)).toBe(-100);
+    const refund = await db.ledgerEntry.findFirstOrThrow({ where: { correctsId: charge.id } });
+    expect(Number(refund.delta)).toBe(100);
+    expect(refund.reason).toBe("CORRECTION");
+    const audit = await db.auditLog.findFirstOrThrow({ where: { action: "DELETE", entityType: "Expense", entityId: e.id } });
+    expect(audit.meta).toMatchObject({ refundLedgerId: refund.id.toString(), refundCoins: 100 });
+  });
+
+  it("allows deletion only until the entry's day locks (dayLockHours after it ends)", async () => {
+    // NOW is 2 Dec 12:30 Tehran. 30 Nov locked at 2 Dec 00:00; 1 Dec locks at 3 Dec 00:00.
+    const old = await money.createIncome({ amount: 1_000_000, source: "old", date: "2026-11-30" });
+    const recent = await money.createEssential({ amount: 50_000, category: "FOOD", date: "2026-12-01" });
+    await expect(money.deleteMoneyEntry("income", old.id)).rejects.toMatchObject({ code: "day_locked" });
+    expect((await db.income.findUniqueOrThrow({ where: { id: old.id } })).deletedAt).toBeNull();
+    expect((await money.listMoneyEntries()).find((x) => x.id === old.id)?.locked).toBe(true);
+
+    expect((await money.listMoneyEntries()).find((x) => x.id === recent.id)?.locked).toBe(false);
+    await money.deleteMoneyEntry("expense", recent.id);
+    expect((await db.expense.findUniqueOrThrow({ where: { id: recent.id } })).deletedAt).not.toBeNull();
+
+    // A fun purchase dated today becomes undeletable once its day locks.
+    await money.createIncome({ amount: 40_000_000, source: "salary", date: "2026-12-01" });
+    await setBalance(1000);
+    const fun = await money.createFunPurchase({ amount: 100_000, baseline: null, description: "x", date: "2026-12-02", expectedCoins: 9.76, allowDebt: false }); // reference 20,500,000 (Azar so far)
+    vi.setSystemTime(new Date("2026-12-03T21:00:00Z")); // 4 Dec 00:30 Tehran
+    await expect(money.deleteMoneyEntry("expense", fun.expense.id)).rejects.toMatchObject({ code: "day_locked" });
+    expect(await db.ledgerEntry.count({ where: { correctsId: { not: null }, sourceId: fun.expense.id } })).toBe(0);
   });
 
   it("refuses fun purchases without a reference amount", async () => {
@@ -162,6 +191,50 @@ describe.skipIf(!url)("money and reconciliation", () => {
     expect(second.rows.every((r) => r.status === "duplicate")).toBe(true);
     expect(await reconcile.commitImport(again.id, again.mapping, {}, 0)).toEqual({ imported: 0, duplicates: 8, funCoins: 0 });
     expect(await db.bankTransaction.count()).toBe(8);
+
+    // Changing the mapping (no description column, Toman unit) must not make old rows look new.
+    const third = await reconcile.storeUpload("blu-statement.xlsx", bytes);
+    const changed = { ...third.mapping, description: null, unit: "TOMAN" as const };
+    const reanalyzed = await reconcile.analyzeImport(third.id, changed);
+    expect(reanalyzed.rows.map((r) => r.status)).toEqual(Array(8).fill("duplicate"));
+    await reconcile.cancelImport(third.id);
+  });
+
+  it("lets the user undo an automatic match so the row must be categorized", async () => {
+    const grocery = await money.createEssential({ amount: 850_000, category: "FOOD", date: "2026-11-24" });
+    await money.createIncome({ amount: 40_000_000, source: "salary", date: "2026-11-22" });
+    await setBalance(0);
+    const bytes = await buildBluSampleXlsx();
+    const preview = await reconcile.storeUpload("blu-statement.xlsx", bytes);
+    const analysis = await reconcile.analyzeImport(preview.id, preview.mapping);
+    // The salary row matches the recorded income; the grocery row matches the expense.
+    const groceryRow = analysis.rows.find((r) => r.match?.id === grocery.id)!;
+    expect(groceryRow.status).toBe("matched");
+
+    const decisions: Record<string, Decision> = {};
+    for (const r of analysis.rows) {
+      if (r.status !== "unmatched") continue;
+      decisions[r.key] = r.direction === "DEBIT" ? { category: "ESSENTIAL", essentialCategory: "OTHER" } : { category: "TRANSFER" };
+    }
+    const unmatch = [groceryRow.key];
+    // Without a category for the unmatched row, confirming is refused.
+    await expect(reconcile.commitImport(preview.id, preview.mapping, decisions, 0, unmatch)).rejects.toMatchObject({ code: "undecided" });
+
+    decisions[groceryRow.key] = { category: "FUN" };
+    const summary = await reconcile.previewImport(preview.id, preview.mapping, decisions, unmatch);
+    expect(summary.counts.matched).toBe(1);
+    // 850,000 / 20,000,000 × 100 × 20
+    expect(summary.plan.fun).toEqual([{ key: groceryRow.key, amount: 850_000, baseline: null, coins: 85 }]);
+    await reconcile.commitImport(preview.id, preview.mapping, decisions, 85, unmatch);
+
+    const tx = await db.bankTransaction.findUniqueOrThrow({ where: { fingerprint: groceryRow.key }, include: { expense: true } });
+    expect(tx.matched).toBe(false);
+    expect(tx.category).toBe("FUN");
+    expect(tx.expenseId).not.toBe(grocery.id);
+    expect(await db.bankTransaction.count({ where: { expenseId: grocery.id } })).toBe(0);
+    expect(await ledger.getBalance()).toBeCloseTo(-85, 2);
+    const audit = await db.auditLog.findFirstOrThrow({ where: { entityType: "BankImport", entityId: preview.id, action: "UPDATE" }, orderBy: { id: "desc" } });
+    expect(audit.meta).toMatchObject({ matchesUndone: 1 });
   });
 
   it("rejects files that are not .xlsx workbooks and cleans up cancelled imports", async () => {

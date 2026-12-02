@@ -54,10 +54,17 @@ async function run<T>(fn: () => Promise<T>, refreshAfter = false): Promise<Actio
 }
 
 const uuid = z.uuid();
-const decisions = z.record(z.string().regex(/^[0-9a-f]{64}$/), decisionSchema);
+const rowKey = z.string().regex(/^[0-9a-f]{64}$/);
+const decisions = z.record(rowKey, decisionSchema);
+const unmatchList = z.array(rowKey).max(10_000);
 
 function parseDecisions(input: unknown): Record<string, Decision> | null {
   const parsed = decisions.safeParse(input);
+  return parsed.success ? parsed.data : null;
+}
+
+function parseUnmatch(input: unknown): string[] | null {
+  const parsed = unmatchList.safeParse(input ?? []);
   return parsed.success ? parsed.data : null;
 }
 
@@ -71,10 +78,17 @@ export async function analyzeImportAction(id: string, mapping: ColumnMapping): P
   return run(() => analyzeImport(id, mapping));
 }
 
-export async function previewImportAction(id: string, mapping: ColumnMapping, input: Record<string, Decision>): Promise<ActionResult<PlanSummary>> {
+/** `unmatch`: keys of rows whose automatic match the user undid; they need a category instead. */
+export async function previewImportAction(
+  id: string,
+  mapping: ColumnMapping,
+  input: Record<string, Decision>,
+  unmatch: string[] = [],
+): Promise<ActionResult<PlanSummary>> {
   const d = parseDecisions(input);
-  if (!uuid.safeParse(id).success || !d) return { ok: false, error: "ورودی نامعتبر است." };
-  return run(() => previewImport(id, mapping, d));
+  const u = parseUnmatch(unmatch);
+  if (!uuid.safeParse(id).success || !d || !u) return { ok: false, error: "ورودی نامعتبر است." };
+  return run(() => previewImport(id, mapping, d, u));
 }
 
 export type CommitResult = { imported: number; duplicates: number; funCoins: number };
@@ -84,10 +98,12 @@ export async function commitImportAction(
   mapping: ColumnMapping,
   input: Record<string, Decision>,
   expectedFunCoins: number,
+  unmatch: string[] = [],
 ): Promise<ActionResult<CommitResult>> {
   const d = parseDecisions(input);
-  if (!uuid.safeParse(id).success || !d || !Number.isFinite(expectedFunCoins)) return { ok: false, error: "ورودی نامعتبر است." };
-  return run(() => commitImport(id, mapping, d, expectedFunCoins), true);
+  const u = parseUnmatch(unmatch);
+  if (!uuid.safeParse(id).success || !d || !u || !Number.isFinite(expectedFunCoins)) return { ok: false, error: "ورودی نامعتبر است." };
+  return run(() => commitImport(id, mapping, d, expectedFunCoins, u), true);
 }
 
 export async function cancelImportAction(id: string): Promise<ActionResult> {

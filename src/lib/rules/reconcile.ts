@@ -151,6 +151,9 @@ export type StatementRow = {
   amount: number;
   direction: Direction;
   balance: number | null;
+  /** Signed amount and balance exactly as printed (statement unit, Rial for Blu); used for fingerprints. */
+  rawAmount: number;
+  rawBalance: number | null;
 };
 
 export type RowError = { rowNumber: number; reason: "date" | "amount" | "both_directions" };
@@ -219,25 +222,23 @@ export function normalizeRows(rows: SheetRows, mapping: ColumnMapping): { rows: 
       amount,
       direction: signed! < 0 ? "DEBIT" : "CREDIT",
       balance: rawBalance === null ? null : toAppCurrency(rawBalance, mapping.unit),
+      rawAmount: signed!,
+      rawBalance,
     });
   }
   return { rows: out, errors };
 }
 
 /**
- * Canonical text of a row for its fingerprint. The occurrence number (1st, 2nd… identical row in
- * the same file) is appended by the caller so genuinely repeated transactions stay distinct while
- * overlapping statements still produce the same fingerprints.
+ * Canonical text of a row for its fingerprint: normalized date, time, signed amount and balance
+ * after the transaction, as printed on the statement (Rial for Blu). It deliberately ignores the
+ * description and the Rial/Toman selector, so changing the mapping never makes old rows look new.
+ * The occurrence number (1st, 2nd… identical row in the same file) is appended by the caller so
+ * genuinely repeated transactions stay distinct while overlapping statements still match.
  */
-export function rowIdentity(row: Pick<StatementRow, "date" | "time" | "direction" | "amount" | "balance" | "description">): string {
-  return [
-    row.date,
-    row.time ?? "",
-    row.direction,
-    toCents(row.amount),
-    row.balance === null ? "" : toCents(row.balance),
-    normalizeText(row.description ?? "").toLowerCase(),
-  ].join("|");
+export function rowIdentity(row: Pick<StatementRow, "date" | "time" | "rawAmount" | "rawBalance">): string {
+  const hundredths = (n: number) => String(Math.round(n * 100));
+  return [row.date, row.time ?? "", hundredths(row.rawAmount), row.rawBalance === null ? "" : hundredths(row.rawBalance)].join("|");
 }
 
 export function withOccurrences<T extends StatementRow>(rows: T[]): (T & { identity: string })[] {

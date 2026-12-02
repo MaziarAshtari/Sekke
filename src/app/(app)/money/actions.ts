@@ -32,6 +32,8 @@ const text = (max: number, required = false) => {
 
 function errorMessage(err: MoneyError): string {
   switch (err.code) {
+    case "day_locked":
+      return "روز این ثبت قفل شده و حذف نمی‌شود؛ برای اصلاح یک ثبت جدید بزنید.";
     case "not_found":
       return "ثبت پیدا نشد.";
     case "no_reference":

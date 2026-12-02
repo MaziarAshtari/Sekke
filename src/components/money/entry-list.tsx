@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Landmark, Loader2, Trash2 } from "lucide-react";
+import { Landmark, Loader2, Lock, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -70,7 +70,11 @@ export function MoneyEntryList({ entries, currency }: { entries: MoneyEntryView[
                 {e.kind === "INCOME" ? "+" : "−"}
                 {formatMoney(e.amount, currency)}
               </span>
-              {!e.linked ? (
+              {e.locked ? (
+                <span className="flex size-8 items-center justify-center text-muted-foreground/60" title="روز قفل است؛ حذف ممکن نیست.">
+                  <Lock className="size-3.5" />
+                </span>
+              ) : !e.linked ? (
                 <Button size="icon" variant="ghost" className="size-8 text-muted-foreground" onClick={() => setTarget(e)} aria-label="حذف">
                   <Trash2 className="size-4" />
                 </Button>

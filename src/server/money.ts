@@ -1,13 +1,13 @@
 import "server-only";
 import { Prisma, type EssentialCategory, type ExpenseKind } from "@/generated/prisma/client";
 import { getDb, type DbOrTx, type Tx } from "@/lib/db";
-import { dayKeyOf, dayKeyToDbDate, dbDateToDayKey, type DayKey } from "@/lib/time";
+import { dayKeyOf, dayKeyToDbDate, dbDateToDayKey, isDayLocked, type DayKey } from "@/lib/time";
 import { coinValue, funCoinCost, referenceAmount, splitIncome, type Deposit } from "@/lib/rules/money";
 import { appendLedger, getBalance, reverseLedgerEntry } from "@/server/ledger";
 import { getSettings } from "@/server/settings";
 import { writeAudit } from "@/server/audit";
 
-export type MoneyErrorCode = "not_found" | "no_reference" | "insufficient_balance" | "quote_changed" | "linked" | "invalid";
+export type MoneyErrorCode = "not_found" | "day_locked" | "no_reference" | "insufficient_balance" | "quote_changed" | "linked" | "invalid";
 
 export class MoneyError extends Error {
   constructor(
@@ -160,27 +160,44 @@ export async function createFunPurchase(input: FunPurchaseInput) {
   });
 }
 
+/** True once the entry's day is read-only (same rule as time entries: `dayLockHours` after the day ends). */
+export async function isMoneyDayLocked(date: DayKey, now: Date = new Date(), db: DbOrTx = getDb()) {
+  const settings = await getSettings(date, db);
+  return isDayLocked(date, settings.dayLockHours, now);
+}
+
 /**
- * Soft-delete a manually recorded entry. Entries linked to a bank transaction cannot be deleted;
- * deleting a fun purchase refunds its coins with a correction row.
+ * Soft-delete a manually recorded entry while its day is unlocked. Entries linked to a bank
+ * transaction cannot be deleted. A fun purchase's charge is never removed: a compensating
+ * CORRECTION row refunds it. Every deletion is audited.
  */
 export async function deleteMoneyEntry(type: "income" | "expense", id: string) {
   return getDb().$transaction(async (tx) => {
+    const now = new Date();
+    const row =
+      type === "income"
+        ? await tx.income.findFirst({ where: { id, deletedAt: null }, include: { _count: { select: { bankTransactions: true } } } })
+        : await tx.expense.findFirst({ where: { id, deletedAt: null }, include: { _count: { select: { bankTransactions: true } } } });
+    if (!row) throw new MoneyError("not_found");
+    if (row._count.bankTransactions > 0) throw new MoneyError("linked");
+    if (await isMoneyDayLocked(dbDateToDayKey(row.date), now, tx)) throw new MoneyError("day_locked");
+
     if (type === "income") {
-      const before = await tx.income.findFirst({ where: { id, deletedAt: null }, include: { _count: { select: { bankTransactions: true } } } });
-      if (!before) throw new MoneyError("not_found");
-      if (before._count.bankTransactions > 0) throw new MoneyError("linked");
-      const after = await tx.income.update({ where: { id }, data: { deletedAt: new Date() } });
-      await writeAudit(tx, { action: "DELETE", entityType: "Income", entityId: id, before, after });
+      const after = await tx.income.update({ where: { id }, data: { deletedAt: now } });
+      await writeAudit(tx, { action: "DELETE", entityType: "Income", entityId: id, before: row, after });
       return;
     }
-    const before = await tx.expense.findFirst({ where: { id, deletedAt: null }, include: { _count: { select: { bankTransactions: true } } } });
-    if (!before) throw new MoneyError("not_found");
-    if (before._count.bankTransactions > 0) throw new MoneyError("linked");
-    const after = await tx.expense.update({ where: { id }, data: { deletedAt: new Date() } });
-    await writeAudit(tx, { action: "DELETE", entityType: "Expense", entityId: id, before, after });
+    const after = await tx.expense.update({ where: { id }, data: { deletedAt: now } });
     const charge = await tx.ledgerEntry.findUnique({ where: { dedupeKey: `fun:${id}` } });
-    if (charge) await reverseLedgerEntry(tx, charge.id, "Refund of deleted fun purchase");
+    const refund = charge ? await reverseLedgerEntry(tx, charge.id, "Refund of deleted fun purchase") : null;
+    await writeAudit(tx, {
+      action: "DELETE",
+      entityType: "Expense",
+      entityId: id,
+      before: row,
+      after,
+      meta: refund ? { refundLedgerId: refund.id, refundCoins: Number(refund.delta) } : undefined,
+    });
   });
 }
 
@@ -219,10 +236,13 @@ export type MoneyEntryView = {
   coinCost: number | null;
   referenceAmount: number | null;
   linked: boolean;
+  /** Day is read-only: the entry can no longer be deleted. */
+  locked: boolean;
   createdAt: number;
 };
 
 export async function listMoneyEntries(limit = 60, db: DbOrTx = getDb()): Promise<MoneyEntryView[]> {
+  const lockHours = (await getSettings(dayKeyOf(), db)).dayLockHours;
   const [incomes, expenses] = await Promise.all([
     db.income.findMany({
       where: { deletedAt: null },
@@ -254,6 +274,7 @@ export async function listMoneyEntries(limit = 60, db: DbOrTx = getDb()): Promis
       coinCost: null,
       referenceAmount: null,
       linked: i._count.bankTransactions > 0,
+      locked: isDayLocked(dbDateToDayKey(i.date), lockHours),
       createdAt: i.createdAt.getTime(),
     })),
     ...expenses.map((e) => ({
@@ -272,6 +293,7 @@ export async function listMoneyEntries(limit = 60, db: DbOrTx = getDb()): Promis
       coinCost: e.coinCost === null ? null : Number(e.coinCost),
       referenceAmount: e.referenceAmount === null ? null : Number(e.referenceAmount),
       linked: e._count.bankTransactions > 0,
+      locked: isDayLocked(dbDateToDayKey(e.date), lockHours),
       createdAt: e.createdAt.getTime(),
     })),
   ];

@@ -267,3 +267,28 @@ implementation and presented for review in the milestone PR).
   rows) for the tests; `npm run fixture:blu` writes it to the temp directory for manual testing.
   This keeps the repository free of spreadsheet files (all `*.xlsx` stay git-ignored).
   *(implementation, M4)*
+
+## M4 review changes
+
+- **Row fingerprint uses only date, time, signed amount and balance after the transaction.**
+  SHA-256 of bank, normalized date, normalized time, the signed amount and the balance exactly
+  as printed on the statement (Blu statements are in Rial, so this is the Rial amount), plus the
+  occurrence number among identical rows in the same file. It does not depend on the description
+  column or the Rial/Toman selector. The raw printed value is used, not a value converted with
+  the selector, so changing the selector can never re-import old rows. Mapping a different
+  date, time, amount or balance column still changes it. This replaces the M4 fingerprint
+  (format tag `v2`; nothing was imported with `v1`). *(owner + implementation, M4 review)*
+- **Money entries can be deleted only while their day is unlocked.** Same rule as time entries:
+  the entry's date (Tehran) becomes read-only `dayLockHours` (24) after that day ends, using the
+  settings in effect on that day. After that, nothing can be deleted; corrections are made with a
+  new entry. Entries linked to a bank transaction can never be deleted. The Money list shows a
+  lock icon instead of the delete button. *(owner, M4 review)*
+- **Deleting a fun purchase never removes its charge.** A compensating `CORRECTION` ledger row
+  (refunding the coins, `corrects_id` = the charge, dedupe `reverse:<id>`) is written in the same
+  transaction. The `DELETE` audit row records the refund row id and amount. *(owner, M4 review)*
+- **Automatic matches can be undone before confirming.** In the categorization step each
+  automatic match has an "undo match" button. The row moves to the uncategorized list and must
+  be categorized like any unmatched row; "restore match" puts it back. The server receives the
+  undone row keys on preview and confirm and treats those rows as unmatched. The entry they had
+  matched stays unlinked and is not re-matched to another row in that import. The number of
+  undone matches is recorded in the import's audit row. *(owner + implementation, M4 review)*

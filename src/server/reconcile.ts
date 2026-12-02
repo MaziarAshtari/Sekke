@@ -232,7 +232,11 @@ export type AnalyzedRow = {
 
 export type Analysis = { rows: AnalyzedRow[]; errors: RowError[] };
 
-async function analyzeRows(rows: SheetRows, mapping: ColumnMapping, db: Tx | ReturnType<typeof getDb>): Promise<Analysis> {
+/**
+ * Parse, skip known rows and match the rest. `unmatch` lists row keys whose automatic match the user
+ * undid: they become unmatched and need a category; the entry they matched stays unlinked.
+ */
+async function analyzeRows(rows: SheetRows, mapping: ColumnMapping, db: Tx | ReturnType<typeof getDb>, unmatch: ReadonlySet<string> = new Set()): Promise<Analysis> {
   const { rows: parsed, errors } = normalizeRows(rows, mapping);
   const withKeys = withOccurrences(parsed).map((r) => ({ ...r, key: rowFingerprint(BANK, r.identity) }));
   const keys = withKeys.map((r) => r.key);
@@ -280,7 +284,7 @@ async function analyzeRows(rows: SheetRows, mapping: ColumnMapping, db: Tx | Ret
   return {
     errors,
     rows: withKeys.map((r) => {
-      const matchId = matches.get(r.key);
+      const matchId = unmatch.has(r.key) ? undefined : matches.get(r.key);
       const c = matchId ? byId.get(matchId)! : null;
       return {
         key: r.key,
@@ -343,12 +347,17 @@ function summarize(analysis: Analysis, plan: ImportPlan, balance: number): PlanS
 }
 
 /** What confirming would create, including the total coin debt of fun withdrawals. */
-export async function previewImport(id: string, mappingInput: unknown, decisions: Record<string, Decision | undefined>): Promise<PlanSummary> {
+export async function previewImport(
+  id: string,
+  mappingInput: unknown,
+  decisions: Record<string, Decision | undefined>,
+  unmatch: string[] = [],
+): Promise<PlanSummary> {
   const parsed = columnMappingSchema.safeParse(mappingInput);
   if (!parsed.success) throw new ReconcileError("invalid_mapping");
   await pendingImport(id);
   const db = getDb();
-  const analysis = await analyzeRows(await loadRows(id), parsed.data, db);
+  const analysis = await analyzeRows(await loadRows(id), parsed.data, db, new Set(unmatch));
   const plan = await buildPlan(analysis, decisions, db);
   return summarize(analysis, plan, await getBalance(db));
 }
@@ -358,7 +367,13 @@ export async function previewImport(id: string, mappingInput: unknown, decisions
  * categorized rows (incomes with their split, expenses, fun coin debt) and complete the import.
  * The statement file is deleted afterwards.
  */
-export async function commitImport(id: string, mappingInput: unknown, decisions: Record<string, Decision | undefined>, expectedFunCoins: number) {
+export async function commitImport(
+  id: string,
+  mappingInput: unknown,
+  decisions: Record<string, Decision | undefined>,
+  expectedFunCoins: number,
+  unmatch: string[] = [],
+) {
   const parsed = columnMappingSchema.safeParse(mappingInput);
   if (!parsed.success) throw new ReconcileError("invalid_mapping");
   const sheet = await loadRows(id);
@@ -370,7 +385,7 @@ export async function commitImport(id: string, mappingInput: unknown, decisions:
       if (!before) throw new ReconcileError("not_found");
       if (before.status !== "PENDING") throw new ReconcileError("not_pending");
 
-      const analysis = await analyzeRows(sheet, parsed.data, tx);
+      const analysis = await analyzeRows(sheet, parsed.data, tx, new Set(unmatch));
       const plan = await buildPlan(analysis, decisions, tx);
       if (plan.missing.length > 0 || plan.invalid.length > 0) throw new ReconcileError("undecided");
       if (plan.noReference) throw new ReconcileError("no_reference");
@@ -469,6 +484,7 @@ export async function commitImport(id: string, mappingInput: unknown, decisions:
           funCoins: plan.funCoins,
           referenceAmount: plan.reference.amount,
           skippedRowErrors: analysis.errors.length,
+          matchesUndone: unmatch.length,
         },
       });
       return { imported, duplicates, funCoins: plan.funCoins };

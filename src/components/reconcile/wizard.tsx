@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, CheckCircle2, FileUp, Link2, Loader2, X } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, CheckCircle2, FileUp, Link2, Loader2, Undo2, Unlink, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -393,16 +393,29 @@ function ReviewStep({
   onDone: () => void;
 }) {
   const [drafts, setDrafts] = useState<Record<string, DraftDecision>>({});
+  // Rows whose automatic match the user undid; they move to the uncategorized list.
+  const [undone, setUndone] = useState<ReadonlySet<string>>(new Set());
   const [summary, setSummary] = useState<PlanSummary | null>(null);
   const [busy, startTransition] = useTransition();
 
-  const unmatched = analysis.rows.filter((r) => r.status === "unmatched");
-  const matched = analysis.rows.filter((r) => r.status === "matched");
-  const duplicates = analysis.rows.filter((r) => r.status === "duplicate");
+  const rows = analysis.rows.map((r) => (r.status === "matched" && undone.has(r.key) ? { ...r, status: "unmatched" as const } : r));
+  const unmatched = rows.filter((r) => r.status === "unmatched");
+  const matched = rows.filter((r) => r.status === "matched");
+  const duplicates = rows.filter((r) => r.status === "duplicate");
+  const unmatchKeys = [...undone];
   const decisions = Object.fromEntries(
     unmatched.map((r) => [r.key, toDecision(drafts[r.key])] as const).filter((e): e is [string, Decision] => e[1] !== null),
   );
   const remaining = unmatched.length - Object.keys(decisions).length;
+
+  function setMatchUndone(key: string, value: boolean) {
+    setUndone((s) => {
+      const next = new Set(s);
+      if (value) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }
 
   const update = (key: string, patch: Partial<DraftDecision>) =>
     setDrafts((d) => {
@@ -416,7 +429,7 @@ function ReviewStep({
 
   function review() {
     startTransition(async () => {
-      const res = await previewImportAction(importId, mapping, decisions);
+      const res = await previewImportAction(importId, mapping, decisions, unmatchKeys);
       if (!res.ok) return void toast.error(res.error);
       setSummary(res.data);
     });
@@ -425,10 +438,10 @@ function ReviewStep({
   function commit() {
     if (!summary) return;
     startTransition(async () => {
-      const res = await commitImportAction(importId, mapping, decisions, summary.plan.funCoins);
+      const res = await commitImportAction(importId, mapping, decisions, summary.plan.funCoins, unmatchKeys);
       if (!res.ok) {
         toast.error(res.error);
-        const again = await previewImportAction(importId, mapping, decisions);
+        const again = await previewImportAction(importId, mapping, decisions, unmatchKeys);
         if (again.ok) setSummary(again.data);
         return;
       }
@@ -494,7 +507,14 @@ function ReviewStep({
           <CardContent className="px-0">
             <ul className="divide-y divide-border">
               {unmatched.map((r) => (
-                <UnmatchedRow key={r.key} row={r} draft={drafts[r.key]} currency={currency} onChange={(p) => update(r.key, p)} />
+                <UnmatchedRow
+                  key={r.key}
+                  row={r}
+                  draft={drafts[r.key]}
+                  currency={currency}
+                  onChange={(p) => update(r.key, p)}
+                  onRestoreMatch={undone.has(r.key) ? () => setMatchUndone(r.key, false) : undefined}
+                />
               ))}
             </ul>
           </CardContent>
@@ -511,9 +531,12 @@ function ReviewStep({
               {matched.map((r) => (
                 <li key={r.key} className="flex flex-wrap items-center justify-between gap-2 px-6 py-2.5 text-sm">
                   <RowInfo row={r} currency={currency} />
-                  <span className="flex items-center gap-1 text-xs text-cat-work">
+                  <span className="flex items-center gap-2 text-xs text-cat-work">
                     <CheckCircle2 className="size-3.5" /> {MONEY_KIND_LABELS[r.match!.kind as keyof typeof MONEY_KIND_LABELS]}: {r.match!.title ?? "—"} ·{" "}
                     {formatJalaliDay(r.match!.date, "d MMMM")}
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-muted-foreground" onClick={() => setMatchUndone(r.key, true)} disabled={busy}>
+                      <Unlink className="size-3.5" /> لغو تطبیق
+                    </Button>
                   </span>
                 </li>
               ))}
@@ -632,17 +655,30 @@ function UnmatchedRow({
   draft,
   currency,
   onChange,
+  onRestoreMatch,
 }: {
   row: AnalyzedRow;
   draft: DraftDecision | undefined;
   currency: string;
   onChange: (p: Partial<DraftDecision>) => void;
+  /** Set for rows whose automatic match was undone. */
+  onRestoreMatch?: () => void;
 }) {
   const options = row.direction === "DEBIT" ? DEBIT_CATEGORIES : CREDIT_CATEGORIES;
   const category = draft?.category;
   return (
     <li className="grid gap-3 px-6 py-3 text-sm md:grid-cols-[1fr_auto] md:items-center">
-      <RowInfo row={row} currency={currency} />
+      <div className="min-w-0 space-y-1">
+        <RowInfo row={row} currency={currency} />
+        {onRestoreMatch && row.match ? (
+          <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+            تطبیق لغوشده با «{row.match.title ?? "—"}»
+            <Button size="sm" variant="ghost" className="h-6 px-1.5 text-xs" onClick={onRestoreMatch}>
+              <Undo2 className="size-3.5" /> بازگرداندن تطبیق
+            </Button>
+          </p>
+        ) : null}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Select dir="rtl" value={category ?? ""} onValueChange={(v) => onChange({ category: v as Decision["category"] })}>
           <SelectTrigger className="w-48" aria-invalid={!category}>
