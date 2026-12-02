@@ -32,10 +32,14 @@ export const settingsSchema = z.object({
   sleepWindowMinutes: posInt.default(30),
   wakeBonus: nonNeg.default(5),
   bedBonus: nonNeg.default(5),
+  // Sleep shorter than this (e.g. a nap) earns no bed/wake bonus.
+  minSleepMinutesForBonus: posInt.default(180),
 
   // Full-day logging
   fullDayBonus: nonNeg.default(3),
   fullDayMaxUnloggedMinutes: posInt.default(30),
+  // A waking period shorter than this is not treated as a "day" for the bonus.
+  fullDayMinWakingMinutes: posInt.default(360),
 
   // Manual entries and locking
   manualWindowMinutes: posInt.default(120),

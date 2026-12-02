@@ -13,5 +13,7 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     environment: "node",
     env: { TZ: "UTC" },
+    // Database suites share one database; run test files one at a time.
+    fileParallelism: false,
   },
 });
