@@ -1,6 +1,6 @@
-import { ArrowDownLeft, ArrowUpRight, Flame, ListChecks, Target } from "lucide-react";
+import Link from "next/link";
+import { ArrowDownLeft, ArrowUpRight, Flame, ListChecks, ListTodo, Target } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { AnimatedNumber } from "@/components/animated-number";
 import { CoinIcon } from "@/components/coin-icon";
 import { PageHeader } from "@/components/page-header";
@@ -8,7 +8,10 @@ import { ActiveTimerCard } from "@/components/timer/active-timer-card";
 import { QuickActions } from "@/components/timer/quick-actions";
 import { TimelineBar } from "@/components/timer/timeline-bar";
 import { DayEntries } from "@/components/timer/day-entries";
-import { formatNumber } from "@/lib/format";
+import { formatCoins, formatNumber } from "@/lib/format";
+import { LiveBalance } from "@/components/leisure/leisure";
+import { TaskProgress } from "@/components/tasks/task-card";
+import { topOpenTasks } from "@/server/tasks";
 import { formatJalaliDay } from "@/lib/time";
 import { dayWindow } from "@/lib/rules/manual";
 import { getBalance } from "@/server/ledger";
@@ -19,7 +22,12 @@ import { cn } from "@/lib/utils";
 export default async function DashboardPage() {
   await requireSession();
   const now = requestTime();
-  const [balance, overview, active] = await Promise.all([getBalance(), getDayOverview(undefined, now), getActiveTimerDTO()]);
+  const [balance, overview, active, topTasks] = await Promise.all([
+    getBalance(),
+    getDayOverview(undefined, now),
+    getActiveTimerDTO(),
+    topOpenTasks(5, now),
+  ]);
   const { settings, coins } = overview;
 
   return (
@@ -32,10 +40,7 @@ export default async function DashboardPage() {
           <CardContent className="relative flex flex-col items-center gap-2 py-8 text-center">
             <CoinIcon className="size-14 drop-shadow-[0_6px_20px_rgba(245,184,61,0.35)]" />
             <p className="text-sm text-muted-foreground">موجودی سکه</p>
-            <p className={cn("tabular text-6xl font-black tracking-tight md:text-7xl", balance < 0 ? "text-destructive" : "text-coin")}>
-              <AnimatedNumber value={balance} />
-            </p>
-            {balance < 0 ? <Badge variant="destructive">بدهی سکه</Badge> : null}
+            <LiveBalance active={active} balance={balance} serverNow={now} />
           </CardContent>
         </Card>
 
@@ -86,6 +91,8 @@ export default async function DashboardPage() {
               active={active}
               manualWindowMinutes={settings.manualWindowMinutes}
               manualRemainingMinutes={Math.max(0, settings.manualMaxMinutesPerDay - overview.manualMinutesUsed)}
+              balance={balance}
+              leisureMinutesPerCoin={settings.leisureMinutesPerCoin}
             />
           </CardContent>
         </Card>
@@ -101,6 +108,39 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ListTodo className="size-4 text-primary" /> کارهای باز
+          </CardTitle>
+          <Link href="/tasks" className="text-xs text-muted-foreground hover:text-foreground">
+            همهٔ کارها
+          </Link>
+        </CardHeader>
+        <CardContent>
+          {topTasks.length === 0 ? (
+            <p className="py-4 text-center text-sm text-muted-foreground">
+              کار بازی ندارید. <Link href="/tasks" className="text-primary underline-offset-4 hover:underline">یک کار بسازید</Link>.
+            </p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {topTasks.map((t) => (
+                <li key={t.id} className="grid gap-2 py-3 sm:grid-cols-[1fr_14rem] sm:items-center sm:gap-6">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{t.title}</p>
+                    <p className="text-xs text-muted-foreground">
+                      پاداش <span className="font-bold text-coin">{formatCoins(t.rewardCoins)}</span> سکه
+                      {t.check.eligible ? " · آمادهٔ دریافت پاداش" : ""}
+                    </p>
+                  </div>
+                  <TaskProgress task={t} compact />
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

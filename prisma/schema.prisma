@@ -170,6 +170,7 @@ model TimeEntry {
 
 enum TaskStatus {
   OPEN
+  // Unused since M3: "in progress" is derived from linked work time. Kept to avoid an enum migration.
   IN_PROGRESS
   DONE
   CANCELLED
@@ -178,11 +179,16 @@ enum TaskStatus {
 model Task {
   id               String      @id @default(uuid()) @db.Uuid
   title            String
-  notes            String?
-  // Estimate is immutable after creation (enforced in the service layer).
+  description      String?
+  // Estimate and reward terms are frozen at creation; a DB trigger rejects any change.
   estimateMinutes  Int         @map("estimate_minutes")
+  rewardCoins      Decimal     @map("reward_coins") @db.Decimal(12, 2)
+  minWorkRatio     Float       @map("min_work_ratio")
   status           TaskStatus  @default(OPEN)
+  // True once the completion reward was written to the ledger (dedupe key "task:<id>").
+  rewarded         Boolean     @default(false)
   completedAt      DateTime?   @map("completed_at") @db.Timestamptz(3)
+  cancelledAt      DateTime?   @map("cancelled_at") @db.Timestamptz(3)
   createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt        DateTime?   @map("deleted_at") @db.Timestamptz(3)

@@ -32,7 +32,14 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   LOGOUT: "خروج",
   PASSWORD_CHANGE: "تغییر رمز",
   SETTINGS_SCHEDULED: "تغییر تنظیمات",
+  ESTIMATE_CHANGE_REJECTED: "تلاش ردشده برای تغییر تخمین",
 };
+
+export const TASK_STATUS_LABELS = {
+  OPEN: "باز",
+  DONE: "انجام‌شده",
+  CANCELLED: "لغوشده",
+} as const;
 
 export const ENTITY_LABELS: Record<string, string> = {
   AppUser: "کاربر",

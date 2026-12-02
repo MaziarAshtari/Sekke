@@ -10,7 +10,8 @@ export type AuditAction =
   | "LOGIN_FAILED_LOCKOUT"
   | "LOGOUT"
   | "PASSWORD_CHANGE"
-  | "SETTINGS_SCHEDULED";
+  | "SETTINGS_SCHEDULED"
+  | "ESTIMATE_CHANGE_REJECTED";
 
 export type AuditInput = {
   action: AuditAction;

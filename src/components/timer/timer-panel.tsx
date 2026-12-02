@@ -16,6 +16,8 @@ import { startFocusAction, stopTimerAction, wakeAction } from "@/app/(app)/timer
 import { TimerRing, CATEGORY_COLORS } from "./timer-ring";
 import { formatClock, useServerNow } from "./use-clock";
 import { FinishSessionDialog } from "./finish-dialog";
+import { CoinAmount, LeisureButton, liveBalanceOf } from "@/components/leisure/leisure";
+import { leisureZeroAt } from "@/lib/rules/leisure";
 
 export type TimerSettings = SessionRules & { breakFreeMinutes: number; breakMaxMinutes: number };
 
@@ -27,6 +29,8 @@ export function TimerPanel({
   settings,
   sessionNumber,
   tasks,
+  balance,
+  leisureMinutesPerCoin,
 }: {
   active: ActiveTimerDTO | null;
   serverNow: number;
@@ -34,6 +38,9 @@ export function TimerPanel({
   /** Number this session will have among today's qualifying sessions. */
   sessionNumber: number;
   tasks: { id: string; title: string }[];
+  /** Settled ledger balance. */
+  balance: number;
+  leisureMinutesPerCoin: number;
 }) {
   const now = useServerNow(serverNow);
   const [pending, startTransition] = useTransition();
@@ -98,6 +105,20 @@ export function TimerPanel({
     );
   } else if (active.category === "SLEEP") {
     view = <Ring progress={1} color={CATEGORY_COLORS.SLEEP} label="در خواب" time={formatClock(now - active.startedAt)} />;
+  } else if (active.category === "LEISURE" && active.leisure) {
+    const live = liveBalanceOf(active, balance, now);
+    const base = active.leisure.baseBalance;
+    const zeroAt = leisureZeroAt({ ...active.leisure, startedAt: active.startedAt });
+    const debt = live < 0 || zeroAt === null;
+    view = (
+      <Ring
+        progress={debt || base <= 0 ? 1 : live / base}
+        color={debt ? "var(--destructive)" : CATEGORY_COLORS.LEISURE}
+        label={debt ? "تفریح با بدهی سکه" : "تفریح · زمان باقی‌مانده"}
+        time={debt ? `+${formatClock(now - (zeroAt ?? active.startedAt))}` : formatClock((zeroAt ?? now) - now)}
+        sub={<CoinAmount value={live} className="text-base" />}
+      />
+    );
   } else {
     view = (
       <Ring
@@ -148,6 +169,7 @@ export function TimerPanel({
               {pending ? <Loader2 className="size-5 animate-spin" /> : <Play className="size-5" />}
               شروع جلسهٔ {formatNumber(settings.focusMinutes)} دقیقه‌ای
             </Button>
+            <LeisureButton active={active} balance={balance} minutesPerCoin={leisureMinutesPerCoin} />
           </>
         ) : null}
 
@@ -176,7 +198,12 @@ export function TimerPanel({
               <Coffee className="size-5" />
               پایان استراحت
             </Button>
+            <LeisureButton className="col-span-2" active={active} balance={balance} minutesPerCoin={leisureMinutesPerCoin} />
           </div>
+        ) : null}
+
+        {active?.category === "LEISURE" ? (
+          <LeisureButton active={active} balance={balance} minutesPerCoin={leisureMinutesPerCoin} />
         ) : null}
 
         {active?.category === "SLEEP" ? (
@@ -191,7 +218,7 @@ export function TimerPanel({
           </Button>
         ) : null}
 
-        {active && active.category !== "WORK" && active.category !== "BREAK" && active.category !== "SLEEP" ? (
+        {active && active.category === "WASTE" ? (
           <Button size="lg" variant="secondary" className="h-14" onClick={() => act(stopTimerAction)} disabled={pending}>
             <Square className="size-5" />
             توقف
@@ -215,7 +242,7 @@ export function TimerPanel({
   );
 }
 
-function Ring({ progress, color, label, time, sub }: { progress: number; color: string; label: string; time: string; sub?: string }) {
+function Ring({ progress, color, label, time, sub }: { progress: number; color: string; label: string; time: string; sub?: React.ReactNode }) {
   return (
     <TimerRing progress={progress} color={color} className="w-full">
       <span className="text-sm font-medium text-muted-foreground">{label}</span>

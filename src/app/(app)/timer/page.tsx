@@ -6,6 +6,7 @@ import { TimelineBar } from "@/components/timer/timeline-bar";
 import { formatNumber } from "@/lib/format";
 import { dayWindow } from "@/lib/rules/manual";
 import { requireSession } from "@/server/auth/session";
+import { getBalance } from "@/server/ledger";
 import { getActiveTimerDTO, getDayOverview, getOpenTasks, requestTime } from "@/server/day";
 
 export const metadata: Metadata = { title: "تایمر" };
@@ -13,7 +14,12 @@ export const metadata: Metadata = { title: "تایمر" };
 export default async function TimerPage() {
   await requireSession();
   const now = requestTime();
-  const [active, overview, tasks] = await Promise.all([getActiveTimerDTO(), getDayOverview(undefined, now), getOpenTasks()]);
+  const [active, overview, tasks, balance] = await Promise.all([
+    getActiveTimerDTO(),
+    getDayOverview(undefined, now),
+    getOpenTasks(),
+    getBalance(),
+  ]);
   const { settings } = overview;
   // A running session is not yet counted in sessionCount.
   const sessionNumber = overview.sessionCount + 1;
@@ -31,6 +37,8 @@ export default async function TimerPage() {
             serverNow={now}
             sessionNumber={sessionNumber}
             tasks={tasks}
+            balance={balance}
+            leisureMinutesPerCoin={settings.leisureMinutesPerCoin}
             settings={{
               focusMinutes: settings.focusMinutes,
               fullSessionCoins: settings.fullSessionCoins,
