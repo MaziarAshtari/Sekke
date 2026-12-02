@@ -1,11 +1,6 @@
 import "server-only";
 import { z } from "zod";
 
-// Docker Compose passes unset optional variables as empty strings.
-function optionalText<T extends z.ZodType>(inner: T) {
-  return z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), inner.optional());
-}
-
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
@@ -17,11 +12,6 @@ const schema = z.object({
   // Set to "false" only for plain-HTTP local testing of a production build.
   COOKIE_SECURE: z.enum(["true", "false"]).optional(),
   SESSION_TTL_DAYS: z.coerce.number().int().positive().default(30),
-  // Web Push (optional). Generate the key pair with `npx web-push generate-vapid-keys`.
-  VAPID_PUBLIC_KEY: optionalText(z.string().regex(/^[A-Za-z0-9_-]{80,100}$/, "VAPID_PUBLIC_KEY must be a base64url key")),
-  VAPID_PRIVATE_KEY: optionalText(z.string().regex(/^[A-Za-z0-9_-]{40,50}$/, "VAPID_PRIVATE_KEY must be a base64url key")),
-  // Contact for push services: "mailto:you@example.com" or an https URL.
-  VAPID_SUBJECT: optionalText(z.string().regex(/^(mailto:\S+@\S+|https:\/\/\S+)$/, "VAPID_SUBJECT must be mailto: or https:")),
 });
 
 export type Env = z.infer<typeof schema>;
@@ -46,11 +36,38 @@ export function cookieSecure(): boolean {
   return e.NODE_ENV === "production";
 }
 
+// Web Push is optional and validated on its own: a missing or malformed key turns push off
+// (with a warning) instead of stopping the whole app. Generate keys with
+// `npx web-push generate-vapid-keys`. Docker Compose passes unset variables as empty strings.
+const pushSchema = z.object({
+  VAPID_PUBLIC_KEY: z.string().regex(/^[A-Za-z0-9_-]{80,100}$/, "must be a base64url public key"),
+  VAPID_PRIVATE_KEY: z.string().regex(/^[A-Za-z0-9_-]{40,50}$/, "must be a base64url private key"),
+  // Contact for push services: "mailto:you@example.com" or an https URL.
+  VAPID_SUBJECT: z.string().regex(/^(mailto:\S+@\S+|https:\/\/\S+)$/, "must start with mailto: or https://"),
+});
+
 export type PushConfig = { publicKey: string; privateKey: string; subject: string };
 
-/** VAPID settings, or null when Web Push is not configured (all three variables are required). */
+let pushCached: { value: PushConfig | null } | undefined;
+
+/** VAPID settings, or null when Web Push is not configured or misconfigured. */
 export function pushConfig(): PushConfig | null {
-  const e = env();
-  if (!e.VAPID_PUBLIC_KEY || !e.VAPID_PRIVATE_KEY || !e.VAPID_SUBJECT) return null;
-  return { publicKey: e.VAPID_PUBLIC_KEY, privateKey: e.VAPID_PRIVATE_KEY, subject: e.VAPID_SUBJECT };
+  if (pushCached) return pushCached.value;
+  const vars = {
+    VAPID_PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY?.trim() ?? "",
+    VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY?.trim() ?? "",
+    VAPID_SUBJECT: process.env.VAPID_SUBJECT?.trim() ?? "",
+  };
+  let value: PushConfig | null = null;
+  if (vars.VAPID_PUBLIC_KEY || vars.VAPID_PRIVATE_KEY) {
+    const parsed = pushSchema.safeParse(vars);
+    if (parsed.success) {
+      value = { publicKey: parsed.data.VAPID_PUBLIC_KEY, privateKey: parsed.data.VAPID_PRIVATE_KEY, subject: parsed.data.VAPID_SUBJECT };
+    } else {
+      const issues = parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ");
+      console.warn(`[push] Web Push disabled, invalid VAPID configuration: ${issues}`);
+    }
+  }
+  pushCached = { value };
+  return value;
 }

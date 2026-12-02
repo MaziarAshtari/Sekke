@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { duePushEvents, isAllowedPushEndpoint, nextPushAt, PUSH_STALE_MS, pushEventsFor, type PushTimerState } from "@/lib/rules/push";
 
 const MIN = 60_000;
@@ -81,5 +81,40 @@ describe("push endpoints", () => {
     ]) {
       expect(isAllowedPushEndpoint(bad), bad).toBe(false);
     }
+  });
+});
+
+describe("VAPID configuration", () => {
+  const KEYS = {
+    VAPID_PUBLIC_KEY: "BPvLgPGqt8ZuzGpIqs5NtJtAOr8sYBU9SgRwOhJvoeBVGcunVbMQRM7E8sWh4zD8o8PIjuk_t-n3PJfF6Pae-pM",
+    VAPID_PRIVATE_KEY: "-BBTYVvWBT_NthuRi2lHHS_3w3yy05T_UZIzfMs46r4",
+    VAPID_SUBJECT: "mailto:test@example.com",
+  };
+
+  async function load(vars: Record<string, string | undefined>) {
+    vi.resetModules();
+    for (const [k, v] of Object.entries(vars)) vi.stubEnv(k, v ?? "");
+    return (await import("@/lib/env")).pushConfig();
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("is enabled with a valid key pair", async () => {
+    expect(await load(KEYS)).toEqual({ publicKey: KEYS.VAPID_PUBLIC_KEY, privateKey: KEYS.VAPID_PRIVATE_KEY, subject: KEYS.VAPID_SUBJECT });
+  });
+
+  it("is off when the keys are empty (as Docker Compose passes unset variables)", async () => {
+    expect(await load({ VAPID_PUBLIC_KEY: "", VAPID_PRIVATE_KEY: "", VAPID_SUBJECT: "" })).toBeNull();
+  });
+
+  it("turns push off instead of failing when the keys are placeholders", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(
+      await load({ VAPID_PUBLIC_KEY: "replace-with-generated-public-key", VAPID_PRIVATE_KEY: "replace-with-generated-private-key" }),
+    ).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Web Push disabled"));
+    warn.mockRestore();
   });
 });
