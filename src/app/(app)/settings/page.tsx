@@ -1,15 +1,35 @@
-import { ComingSoon } from "@/components/coming-soon";
+import type { Metadata } from "next";
+import { CalendarClock } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { PageHeader } from "@/components/page-header";
+import { addDays, dayKeyOf, formatJalaliDay } from "@/lib/time";
 import { requireSession } from "@/server/auth/session";
+import { getPendingSettings, getSettings } from "@/server/settings";
+import { SettingsForm } from "./settings-form";
 
-export const metadata = { title: "تنظیمات" };
+export const metadata: Metadata = { title: "تنظیمات" };
 
-export default async function Page() {
+export default async function SettingsPage() {
   await requireSession();
+  const [current, pending] = await Promise.all([getSettings(), getPendingSettings()]);
+  const tomorrow = addDays(dayKeyOf(), 1);
+
   return (
-    <ComingSoon
-      title="تنظیمات"
-      milestone={2}
-      description="ویرایش همهٔ قوانین سکه. تغییرات از روز بعد اعمال و در تاریخچه ثبت می‌شوند (زیرساخت نسخه‌بندی تنظیمات آماده است)."
-    />
+    <div className="space-y-6">
+      <PageHeader
+        title="تنظیمات"
+        description={`تغییرات از ابتدای روز بعد (${formatJalaliDay(tomorrow, "EEEE d MMMM")}) اعمال و در تاریخچه ثبت می‌شوند.`}
+      />
+      {pending ? (
+        <Alert>
+          <CalendarClock className="size-4" />
+          <AlertTitle>تغییرات زمان‌بندی‌شده</AlertTitle>
+          <AlertDescription>
+            مقادیر زیر از {formatJalaliDay(pending.effectiveFrom, "EEEE d MMMM")} اعمال می‌شوند. قوانین امروز تغییری نمی‌کنند.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <SettingsForm values={pending?.values ?? current} current={current} />
+    </div>
   );
 }

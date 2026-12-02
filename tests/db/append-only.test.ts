@@ -44,6 +44,8 @@ describe.skipIf(!url)("append-only tables", () => {
   it("allows only one running timer", async () => {
     await client.query("BEGIN");
     try {
+      // Start from a state without a running timer; rolled back with the rest of the test.
+      await client.query(`DELETE FROM time_entry WHERE ended_at IS NULL`);
       await client.query(
         `INSERT INTO time_entry (id, category, source, started_at, updated_at) VALUES (gen_random_uuid(), 'WORK', 'TIMER', now(), now())`,
       );

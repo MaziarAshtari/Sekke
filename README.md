@@ -1,13 +1,27 @@
 # Sekke (سکه)
 
+## For AI agents
+
+Before starting any work, read:
+
+- [docs/SPEC.md](docs/SPEC.md) — the full original specification, security requirements and milestone plan.
+- [docs/DECISIONS.md](docs/DECISIONS.md) — every clarification and decision made since; it overrides the spec where they differ.
+
+Every future milestone must read both files first and append any new decisions to `docs/DECISIONS.md`
+in the same pull request. GitHub Actions is unavailable, so run lint, typecheck, all tests, the
+production build and the Docker checks locally and report the results in the PR (details in DECISIONS.md).
+
+---
+
 A single-user, self-hosted productivity token economy. You earn **coins** for focused work, good sleep
 and fully logged days, and spend them on leisure time or on a slice of your spending money.
 
 The UI is Persian (RTL, Vazirmatn, Jalali calendar, Persian digits, Asia/Tehran time zone).
 Code, comments, logs and this README are in English.
 
-> **Status:** Milestone 1 of 5 — project setup, Docker deployment, auth, database schema,
-> coin ledger and audit log. Timers, tasks, money and statistics follow in later milestones.
+> **Status:** Milestones 1–2 of 5 — setup, Docker deployment, auth, database schema, coin ledger,
+> audit log, server-side timers, time entries, coin earning rules and dashboard. Tasks, leisure,
+> money and statistics follow in later milestones.
 
 ## Stack
 
