@@ -56,10 +56,10 @@ export function SettingsForm({ values, current }: { values: Settings; current: S
                         dir={f.kind === "text" ? "rtl" : "ltr"}
                         required
                         aria-invalid={error ? true : undefined}
-                        className={cn("h-10", f.unit && "pe-16")}
+                        className={cn("h-10", f.kind !== "text" && "text-right", f.unit && "pl-16")}
                       />
                       {f.unit ? (
-                        <span className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
                           {f.unit}
                         </span>
                       ) : null}
