@@ -1,0 +1,27 @@
+# Override for running Sekke behind an existing reverse proxy (e.g. host Nginx on 80/443 that
+# terminates TLS). Caddy serves plain HTTP on 127.0.0.1:${CADDY_HOST_PORT:-8088} only.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.behind-proxy.yml up -d --build
+# or put COMPOSE_FILE=docker-compose.yml:docker-compose.behind-proxy.yml in .env.
+# See README, "Behind an existing reverse proxy (Nginx)".
+
+services:
+  caddy:
+    # Replace (not extend) the standalone 80/443 ports: loopback only, never 0.0.0.0.
+    ports: !override
+      - "127.0.0.1:${CADDY_HOST_PORT:-8088}:80"
+    environment:
+      # Host side of the `web` network; the only non-loopback address allowed to set
+      # X-Forwarded-* (see Caddyfile.behind-proxy).
+      TRUSTED_PROXY_GATEWAY: ${SEKKE_WEB_GATEWAY:-172.31.250.1}
+    volumes:
+      - ./Caddyfile.behind-proxy:/etc/caddy/Caddyfile:ro
+
+networks:
+  web:
+    # Pinned so Caddy can trust exactly the gateway. Change both values if this subnet is
+    # already used on the server (`docker network inspect` / `ip route`).
+    ipam:
+      config:
+        - subnet: ${SEKKE_WEB_SUBNET:-172.31.250.0/24}
+          gateway: ${SEKKE_WEB_GATEWAY:-172.31.250.1}

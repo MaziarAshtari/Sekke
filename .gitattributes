@@ -1,3 +1,5 @@
 # Files mounted into Linux containers must keep LF line endings, also on Windows checkouts.
 *.sh text eol=lf
 Caddyfile text eol=lf
+Caddyfile.* text eol=lf
+deploy/nginx/* text eol=lf

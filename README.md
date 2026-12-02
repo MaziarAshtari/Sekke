@@ -86,7 +86,9 @@ Code, comments, logs and this README are in English.
 
 ## Deploying on Ubuntu
 
-These steps assume a fresh Ubuntu 22.04/24.04 server and a domain name you control.
+These steps assume a fresh Ubuntu 22.04/24.04 server and a domain name you control. If the server
+already runs Nginx (or another web server) on ports 80/443, follow
+[Behind an existing reverse proxy (Nginx)](#behind-an-existing-reverse-proxy-nginx) instead.
 
 ### 1. Point DNS at the server
 
@@ -193,7 +195,8 @@ server notices more than 5 minutes late (for example because it was down) are sk
 
 ### Network exposure
 
-Only Caddy publishes ports (80 and 443). The app container listens on port 3000 inside the Docker
+Only Caddy publishes ports (80 and 443; behind an existing reverse proxy only `127.0.0.1:8088`, see
+below). The app container listens on port 3000 inside the Docker
 network and is **never** published to the host — keep it that way, and do not add a `ports:` entry to
 the `app` service.
 
@@ -207,7 +210,95 @@ This matters for login rate limiting, which is keyed by client IP:
   matches. Requests without it (e.g. from another container) share a single rate-limit bucket.
 
 To check nothing but Caddy is exposed: `docker compose ps` should list ports only for `caddy`, and
-`sudo ss -tlnp | grep 3000` on the host should print nothing.
+`sudo ss -tlnp | grep 3000` on the host should print nothing. The same check as in CI:
+`docker compose config --format json | node scripts/check-compose-ports.mjs`.
+
+### Behind an existing reverse proxy (Nginx)
+
+Use this mode when host Nginx already serves other sites on ports 80/443. Nginx terminates TLS
+(Let's Encrypt via certbot) and proxies to Caddy, which listens on `127.0.0.1:8088` only and serves
+plain HTTP. Everything else stays the same: Caddy still adds the proxy secret and the security
+headers (HSTS included), and the app is still never published.
+
+```
+browser --HTTPS--> host Nginx :443 --HTTP--> 127.0.0.1:8088 Caddy --> app:3000
+```
+
+The override [docker-compose.behind-proxy.yml](docker-compose.behind-proxy.yml) replaces Caddy's
+ports with `127.0.0.1:${CADDY_HOST_PORT:-8088}:80`, mounts
+[Caddyfile.behind-proxy](Caddyfile.behind-proxy) (`auto_https off`) and pins the subnet of the `web`
+network. Caddy accepts `X-Forwarded-For` / `-Proto` / `-Host` only from that network's gateway (the
+address host connections to the published port come from) and from loopback; from anywhere else
+they are replaced, as in standalone mode. It passes the app a single `X-Forwarded-For` value: the
+client address Nginx saw.
+
+1. **DNS.** Create the `A` (and optionally `AAAA`) record for your domain pointing at the server. On
+   Cloudflare, set the record to **DNS only (grey cloud)**, at least while certbot issues the
+   certificate: with the orange cloud (proxied), the HTTP-01 challenge goes to Cloudflare instead of
+   your server, and every request would reach Nginx from a Cloudflare IP, so all clients would share
+   one login rate-limit bucket.
+2. **Docker.** Install it as in [step 2](#2-install-docker). The firewall needs no new rule: Nginx
+   already uses 80/443, and port 8088 is bound to `127.0.0.1`, so it is not reachable from outside.
+   Do not open 8088.
+3. **Code and `.env`.** Follow [step 4](#4-get-the-code-and-configure-it) and
+   [step 5](#5-generate-the-web-push-keys). Set `DOMAIN` to your domain and `APP_URL` to
+   `https://<your domain>` (the HTTPS address users open, also used by the CSRF check). `ACME_EMAIL`
+   is not used in this mode but must not be empty; leave any address. Then add:
+
+   ```bash
+   # Every `docker compose` command (ps, logs, backups...) now uses the override as well.
+   COMPOSE_FILE=docker-compose.yml:docker-compose.behind-proxy.yml
+   # Optional: another loopback port for Caddy (then change 8088 in the Nginx site too).
+   # CADDY_HOST_PORT=8088
+   # Optional: only if 172.31.250.0/24 is already used on this server (check `ip route`).
+   # SEKKE_WEB_SUBNET=172.31.250.0/24
+   # SEKKE_WEB_GATEWAY=172.31.250.1
+   ```
+
+4. **Start the stack** and check Caddy answers on loopback only:
+
+   ```bash
+   docker compose up -d --build
+   docker compose ps                          # caddy: 127.0.0.1:8088->80/tcp, nothing on 80/443
+   curl -s -H "Host: sekke.example.com" http://127.0.0.1:8088/api/health   # {"status":"ok"}
+   ```
+
+   Switching an existing standalone installation? Run `docker compose down` first (volumes and data
+   are kept): the `web` network must be recreated with the pinned subnet.
+5. **Certificate.** Install certbot's Nginx plugin and get a certificate (replace the domain). The
+   plugin answers the HTTP-01 challenge through your running Nginx on port 80:
+
+   ```bash
+   sudo apt-get install -y certbot python3-certbot-nginx
+   sudo certbot certonly --nginx -d sekke.example.com --deploy-hook "systemctl reload nginx"
+   ```
+
+6. **Nginx site.** Install [deploy/nginx/sekke.conf.example](deploy/nginx/sekke.conf.example), which
+   redirects HTTP to HTTPS, proxies to `127.0.0.1:8088` with `Host` and `X-Forwarded-*` set (the
+   client's own `X-Forwarded-For` is overwritten), passes WebSocket upgrades and allows 20 MB request
+   bodies:
+
+   ```bash
+   sudo cp deploy/nginx/sekke.conf.example /etc/nginx/sites-available/sekke.conf
+   sudo sed -i 's/sekke\.example\.com/your.domain/g' /etc/nginx/sites-available/sekke.conf
+   sudo ln -s /etc/nginx/sites-available/sekke.conf /etc/nginx/sites-enabled/sekke.conf
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+
+   Do not add security headers to this site: Caddy sends them and they would appear twice.
+7. **Check** from your own machine, then log in at `https://<your domain>` and continue with
+   [step 7](#7-install-the-app-and-turn-on-notifications):
+
+   ```bash
+   curl -sI https://sekke.example.com/login | grep -iE 'strict-transport|x-frame|content-security'
+   sudo certbot renew --dry-run    # on the server: renewals run from certbot.timer
+   ```
+
+Updating, backups and restoring work as described below; thanks to `COMPOSE_FILE` the commands are
+the same. Any process on the server can reach `127.0.0.1:8088` and set forwarding headers, so this
+mode trusts the host itself (as the Nginx it runs already is). To return to standalone mode, remove
+`COMPOSE_FILE` from `.env`, disable the Nginx site, run `docker compose down` and
+`docker compose up -d`.
 
 ### Changing the password
 
@@ -336,5 +427,7 @@ src/proxy.ts         auth gate, CSRF origin check, CSP nonce
 public/sw.js         service worker (offline page, push display)
 public/icons/        PWA icons (rendered by scripts/make-icons.mjs)
 docker/              backup script
+deploy/nginx/        example host Nginx site for the behind-proxy mode
+scripts/             icons, password reset, Blu fixture, compose port guard (check-compose-ports.mjs)
 tests/               unit tests, database-level tests and the generated fake Blu statement fixture
 ```

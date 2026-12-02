@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
   isAllowedOrigin,
-  isFromTrustedProxy,
   isSafeMethod,
+  publicRequestOrigin,
   SESSION_COOKIE_INSECURE,
   SESSION_COOKIE_SECURE,
 } from "@/lib/auth/shared";
@@ -15,12 +15,7 @@ function isPublic(pathname: string) {
 
 function requestOrigin(req: NextRequest): string {
   // Forwarding headers are client-controlled unless the request provably came through Caddy.
-  const trusted = isFromTrustedProxy(req.headers, process.env.PROXY_SECRET);
-  const fwdProto = trusted ? req.headers.get("x-forwarded-proto") : null;
-  const fwdHost = trusted ? req.headers.get("x-forwarded-host") : null;
-  const proto = fwdProto ?? req.nextUrl.protocol.replace(":", "");
-  const host = fwdHost ?? req.headers.get("host") ?? req.nextUrl.host;
-  return `${proto}://${host}`;
+  return publicRequestOrigin(req.headers, req.nextUrl, process.env.PROXY_SECRET);
 }
 
 function buildCsp(nonce: string, isDev: boolean, isHttps: boolean) {
