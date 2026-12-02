@@ -8,6 +8,7 @@ import { attemptLogin } from "@/server/auth/login";
 import { destroySession, getSession } from "@/server/auth/session";
 import { writeAudit } from "@/server/audit";
 import { getDb } from "@/lib/db";
+import { env } from "@/lib/env";
 
 export type LoginState = { error?: string };
 
@@ -31,7 +32,7 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
 
   const h = await headers();
   const result = await attemptLogin(parsed.data.password, {
-    ip: clientIpFrom(h),
+    ip: clientIpFrom(h, env().PROXY_SECRET),
     userAgent: h.get("user-agent") ?? undefined,
   });
 

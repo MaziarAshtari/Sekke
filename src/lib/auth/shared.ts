@@ -69,12 +69,34 @@ export function isAllowedOrigin(input: {
   return allowed.has(candidate);
 }
 
-/** Extract the client IP as appended by the nearest reverse proxy (Caddy). */
-export function clientIpFrom(headers: Headers): string {
+/** Header Caddy injects (overwriting any client value) to prove a request came through it. */
+export const PROXY_AUTH_HEADER = "x-sekke-proxy-auth";
+
+/** Bucket used for every request whose forwarding headers cannot be trusted. */
+export const UNTRUSTED_CLIENT_IP = "untrusted";
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** True only when the request carries Caddy's shared proxy secret. */
+export function isFromTrustedProxy(headers: Headers, proxySecret: string | undefined): boolean {
+  if (!proxySecret) return false;
+  const presented = headers.get(PROXY_AUTH_HEADER);
+  return presented !== null && constantTimeEqual(presented, proxySecret);
+}
+
+/**
+ * Client IP for rate limiting. X-Forwarded-For is honoured only for requests proven to come
+ * from Caddy (which replaces any client-supplied X-Forwarded-For with the real peer address).
+ * Anything else shares one bucket, so spoofed headers cannot dodge the per-IP limit.
+ */
+export function clientIpFrom(headers: Headers, proxySecret: string | undefined): string {
+  if (!isFromTrustedProxy(headers, proxySecret)) return UNTRUSTED_CLIENT_IP;
   const xff = headers.get("x-forwarded-for");
-  if (xff) {
-    const parts = xff.split(",").map((p) => p.trim()).filter(Boolean);
-    if (parts.length) return parts[parts.length - 1];
-  }
-  return headers.get("x-real-ip") ?? "unknown";
+  const parts = (xff ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : UNTRUSTED_CLIENT_IP;
 }

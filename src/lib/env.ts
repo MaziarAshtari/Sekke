@@ -7,6 +7,8 @@ const schema = z.object({
   SESSION_SECRET: z.string().min(32, "SESSION_SECRET must be at least 32 characters"),
   // Public origin of the app, e.g. https://sekke.example.com. Used for CSRF origin checks.
   APP_URL: z.url().optional(),
+  // Shared secret Caddy sends in X-Sekke-Proxy-Auth; forwarding headers are trusted only with it.
+  PROXY_SECRET: z.string().min(32, "PROXY_SECRET must be at least 32 characters").optional(),
   // Set to "false" only for plain-HTTP local testing of a production build.
   COOKIE_SECURE: z.enum(["true", "false"]).optional(),
   SESSION_TTL_DAYS: z.coerce.number().int().positive().default(30),

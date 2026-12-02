@@ -36,6 +36,8 @@ Code, comments, logs and this README are in English.
 - Sessions: random 256-bit token in an `httpOnly`, `Secure`, `SameSite=Strict` cookie
   (`__Host-` prefix in production); only its SHA-256 hash is stored.
 - Login rate limiting: 5 failures per IP and 20 failures overall per 15 minutes.
+- Client IPs: `X-Forwarded-For` is trusted only for requests that carry Caddy's `PROXY_SECRET`
+  (see [Network exposure](#network-exposure)); anything else is rate-limited as one shared bucket.
 - CSRF: every non-GET request must carry a same-origin `Origin`/`Referer` header (checked in
   `src/proxy.ts`), and API route handlers additionally require a per-session HMAC token header.
 - Headers: nonce-based CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, strict referrer policy.
@@ -94,6 +96,7 @@ Edit `.env` and replace every placeholder:
 | `ACME_EMAIL` | Email for Let's Encrypt |
 | `POSTGRES_PASSWORD` | Use URL-safe characters only: `openssl rand -hex 32` |
 | `SESSION_SECRET` | `openssl rand -base64 48` |
+| `PROXY_SECRET` | `openssl rand -hex 32` — shared by Caddy and the app (see below) |
 | `INITIAL_PASSWORD` | Your first login password (at least 10 characters) |
 | `BACKUP_CRON`, `BACKUP_KEEP` | Defaults: daily at 00:00 UTC (03:30 Tehran), keep 30 |
 
@@ -109,6 +112,24 @@ On start, the `migrate` service applies database migrations and seeds default se
 then exits; the app starts once it succeeds. Open `https://<your domain>` and log in.
 
 After the first login you can remove `INITIAL_PASSWORD` from `.env` (it is ignored once the user exists).
+
+### Network exposure
+
+Only Caddy publishes ports (80 and 443). The app container listens on port 3000 inside the Docker
+network and is **never** published to the host — keep it that way, and do not add a `ports:` entry to
+the `app` service.
+
+This matters for login rate limiting, which is keyed by client IP:
+
+- Caddy ignores any `X-Forwarded-*` headers a client sends and sets `X-Forwarded-For` to the real
+  peer address.
+- Caddy adds an `X-Sekke-Proxy-Auth: $PROXY_SECRET` header to every proxied request (overwriting any
+  client-supplied value).
+- The app trusts `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Host` only when that header
+  matches. Requests without it (e.g. from another container) share a single rate-limit bucket.
+
+To check nothing but Caddy is exposed: `docker compose ps` should list ports only for `caddy`, and
+`sudo ss -tlnp | grep 3000` on the host should print nothing.
 
 ### Changing the password
 

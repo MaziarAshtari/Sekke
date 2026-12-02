@@ -42,10 +42,13 @@ services:
       target: runner
     image: sekke-app:latest
     restart: unless-stopped
+    # Intentionally no `ports:` — the app is reachable only by Caddy over the `web` network.
+    # Do not publish 3000 to the host: forwarded client IPs are trusted only via Caddy.
     environment:
       DATABASE_URL: *db-url
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
       APP_URL: ${APP_URL:?set APP_URL in .env}
+      PROXY_SECRET: ${PROXY_SECRET:?set PROXY_SECRET in .env}
       INITIAL_PASSWORD: ${INITIAL_PASSWORD:-}
       SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-30}
     volumes:
@@ -59,6 +62,7 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    # The only published ports in the stack.
     ports:
       - "80:80"
       - "443:443"
@@ -66,6 +70,7 @@ services:
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+      PROXY_SECRET: ${PROXY_SECRET:?set PROXY_SECRET in .env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

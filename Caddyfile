@@ -18,5 +18,10 @@
 		-Server
 	}
 
-	reverse_proxy app:3000
+	# Caddy ignores client-supplied X-Forwarded-* headers (no trusted_proxies configured) and sets
+	# X-Forwarded-For to the real peer address. The shared secret proves to the app that a request
+	# came through Caddy; header_up overwrites any value a client might send.
+	reverse_proxy app:3000 {
+		header_up X-Sekke-Proxy-Auth {$PROXY_SECRET}
+	}
 }

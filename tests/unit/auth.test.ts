@@ -3,9 +3,12 @@ import {
   clientIpFrom,
   evaluateLoginRateLimit,
   isAllowedOrigin,
+  isFromTrustedProxy,
   isSafeMethod,
   LOGIN_MAX_FAILURES_GLOBAL,
   LOGIN_MAX_FAILURES_PER_IP,
+  PROXY_AUTH_HEADER,
+  UNTRUSTED_CLIENT_IP,
 } from "@/lib/auth/shared";
 
 describe("login rate limit", () => {
@@ -63,8 +66,26 @@ describe("CSRF origin check", () => {
 });
 
 describe("client IP", () => {
-  it("uses the address appended by the nearest proxy", () => {
-    expect(clientIpFrom(new Headers({ "x-forwarded-for": "1.1.1.1, 203.0.113.9" }))).toBe("203.0.113.9");
-    expect(clientIpFrom(new Headers())).toBe("unknown");
+  const secret = "s".repeat(40);
+  const viaCaddy = (extra: Record<string, string> = {}) =>
+    new Headers({ [PROXY_AUTH_HEADER]: secret, ...extra });
+
+  it("uses X-Forwarded-For for requests proven to come from Caddy", () => {
+    expect(clientIpFrom(viaCaddy({ "x-forwarded-for": "203.0.113.9" }), secret)).toBe("203.0.113.9");
+    expect(clientIpFrom(viaCaddy({ "x-forwarded-for": "1.1.1.1, 203.0.113.9" }), secret)).toBe("203.0.113.9");
+  });
+
+  it("ignores X-Forwarded-For without the proxy secret", () => {
+    expect(clientIpFrom(new Headers({ "x-forwarded-for": "203.0.113.9" }), secret)).toBe(UNTRUSTED_CLIENT_IP);
+  });
+
+  it("ignores X-Forwarded-For with a wrong secret", () => {
+    const h = new Headers({ [PROXY_AUTH_HEADER]: "x".repeat(40), "x-forwarded-for": "203.0.113.9" });
+    expect(clientIpFrom(h, secret)).toBe(UNTRUSTED_CLIENT_IP);
+    expect(isFromTrustedProxy(h, secret)).toBe(false);
+  });
+
+  it("trusts nothing when no proxy secret is configured", () => {
+    expect(clientIpFrom(viaCaddy({ "x-forwarded-for": "203.0.113.9" }), undefined)).toBe(UNTRUSTED_CLIENT_IP);
   });
 });

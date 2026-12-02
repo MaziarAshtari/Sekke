@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
   isAllowedOrigin,
+  isFromTrustedProxy,
   isSafeMethod,
   SESSION_COOKIE_INSECURE,
   SESSION_COOKIE_SECURE,
@@ -13,8 +14,12 @@ function isPublic(pathname: string) {
 }
 
 function requestOrigin(req: NextRequest): string {
-  const proto = req.headers.get("x-forwarded-proto") ?? req.nextUrl.protocol.replace(":", "");
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? req.nextUrl.host;
+  // Forwarding headers are client-controlled unless the request provably came through Caddy.
+  const trusted = isFromTrustedProxy(req.headers, process.env.PROXY_SECRET);
+  const fwdProto = trusted ? req.headers.get("x-forwarded-proto") : null;
+  const fwdHost = trusted ? req.headers.get("x-forwarded-host") : null;
+  const proto = fwdProto ?? req.nextUrl.protocol.replace(":", "");
+  const host = fwdHost ?? req.headers.get("host") ?? req.nextUrl.host;
   return `${proto}://${host}`;
 }
 
