@@ -170,3 +170,100 @@ implementation and presented for review in the milestone PR).
   back on the next page load; the notification and sound fire once per check (no sound if the
   check fell due more than 5 minutes before the app was opened). Like the other alerts, it needs
   an open tab until the M5 service worker. *(owner + implementation, M3)*
+
+## Money (M4)
+
+- **The app currency is Toman.** All stored amounts are Toman with two decimals and handled in
+  integer cents in code; `currencyLabel` is only a display label. *(owner + implementation, M4)*
+- **Spending account and investment pot are virtual balances.** Spending balance = Σ income
+  spending shares − Σ essential and fun expenses (full amount, baseline included). Investment is
+  record-only: "allocated" = Σ income investment shares, "invested" = Σ investment records,
+  "pending to invest" = allocated − invested. *(owner + implementation, M4)*
+- **Marking money as invested** is a separate record (amount, date, optional note; stored as an
+  `INVESTMENT` expense), not a flag on an income, so partial and combined transfers work. The form
+  defaults to the pending amount. It never touches the spending account. *(implementation, M4)*
+- **Income split** uses the `investmentRatio` in effect on the day the income is *recorded*
+  (also for back-dated entries), rounded to the cent with the investment share rounded half up;
+  the two shares always sum to the amount. Amount, date and split are frozen by a DB trigger
+  (`income_guard`). *(implementation, M4)*
+- **Dates** are entered as Jalali text (`۱۴۰۵/۰۹/۱۱`, Persian or ASCII digits) with today/yesterday
+  shortcuts; future dates are refused. *(implementation, M4)*
+- **Essential expenses** have a required category (rent, food, bills, transport, other) and an
+  optional description; no coins. *(owner, M4)*
+- **Reference amount** = average of monthly spending-account deposits (the spending share of
+  incomes, by income date) over the last `referenceMonths` (3) complete Jalali months before today.
+  History starts at the month of the first deposit, so with less history fewer months are averaged;
+  a month without deposits inside that range counts as zero. With no complete month, the current
+  month's deposits so far are used. The average is rounded to the cent. *(spec + implementation, M4)*
+- **Fun purchases**: coins = (amount − baseline) / reference × 100 × `coinsPerPercent`, rounded to
+  cents; baseline is optional and may not exceed the amount. The purchase also has a date
+  (default today). The reference amount, `coinsPerPercent` and coin cost are frozen on the
+  purchase (`expense_guard` trigger). The ledger row (`FUN_PURCHASE`, dedupe key `fun:<expense>`)
+  is attributed to the day it is recorded. *(owner + implementation, M4)*
+- **Fun purchase confirmation**: the cost is shown live and again in a confirmation dialog with the
+  balance before/after. If the balance would go negative, the dialog says so and the button
+  becomes "record with coin debt"; the server refuses debt without that explicit consent. If the
+  reference amount changed since the page loaded, the server returns the new cost for a second
+  confirmation instead of charging a different amount. With no reference amount (no income yet),
+  fun purchases are refused. *(owner + implementation, M4)*
+- **Value of one coin** = reference / 100 / `coinsPerPercent`; the Money page also shows 1% of the
+  reference. *(spec, M4)*
+- **Corrections are delete + re-enter.** Manual entries can be soft-deleted (audited); deleting a
+  fun purchase refunds its coins with a `CORRECTION` row that references the charge. Entries linked
+  to a bank transaction cannot be deleted. There is no edit in M4. *(implementation, M4)*
+
+## Reconciliation (M4)
+
+- **Upload**: `.xlsx` only (zip signature checked), at most 5 MB, sent to `POST
+  /api/reconcile/upload` (session + CSRF token). The file is stored as `<import uuid>.xlsx` with mode
+  0600 in `UPLOAD_DIR` (`/data/uploads`, the `uploads` Docker volume; outside the repository; the OS
+  temp directory in development). It is deleted after a successful import or when the import is
+  cancelled. Only one import is pending at a time (a new upload cancels the previous one), and
+  pending imports older than 24 hours are discarded with their files on the next upload, which also
+  removes any stray file. *(spec + implementation, M4)*
+- **The first sheet is read** with `read-excel-file`; `write-excel-file` is a dev dependency used
+  only for the test fixture. *(implementation, M4)*
+- **Column mapping**: header row (auto-detected), date, optional time, optional description,
+  either one signed amount column (negative = withdrawal) or separate withdrawal/deposit columns,
+  optional balance, and the statement unit (Rial, default, or Toman; Rial is divided by 10). The
+  first mapping is guessed from Persian/English header names. The mapping is remembered (one per
+  bank, `blu`) when the user applies it, and re-applied to later files by header text, so
+  reordered columns still map. *(owner + implementation, M4)*
+- **Parsing**: Jalali (or Gregorian) dates as y/m/d or d/m/y with `/ - .`, compact yyyymmdd,
+  Persian/Arabic digits, trailing times and spreadsheet date cells; impossible dates (e.g.
+  31 Mehr, 30 Esfand in a common year) are rejected. Amounts accept Persian digits, `,` `٬` `،`
+  separators, the Persian decimal mark, currency words, minus signs and parentheses. Blank lines
+  and lines with neither a date nor an amount are skipped; lines with only one of them (e.g. a
+  totals row) are listed as unreadable and not imported. *(implementation, M4)*
+- **Duplicate prevention**: every row's fingerprint is SHA-256 of bank, date, time, direction,
+  amount, balance and normalized description, plus its occurrence number among identical rows in
+  the same file (so two identical coffees stay distinct while overlapping statements still produce
+  the same fingerprints). Fingerprints are unique in `bank_transaction`; known rows are shown as
+  "already imported" and skipped. Changing the description column or the unit between imports
+  changes fingerprints. *(owner + implementation, M4)*
+- **Matching**: withdrawals match recorded expenses of any kind (essential, fun, investment) and
+  deposits match recorded incomes, with the same amount to the cent and a date at most ±1 day
+  apart, one-to-one, exact dates preferred, earlier-recorded entries first. An entry linked to a
+  bank row is never matched again (unique `expense_id`/`income_id`). Matches are applied
+  automatically; a wrong match cannot be undone in M4 (delete the entry before importing instead).
+  *(spec + implementation, M4)*
+- **Categorizing unmatched rows**: withdrawals → essential (with category), fun (optional
+  baseline), investment, or transfer between own accounts (stored for duplicate detection,
+  otherwise ignored); deposits → income (optional source, defaults to the statement description;
+  split as usual) or transfer. Every unmatched row must be categorized before confirming;
+  shortcut buttons set all remaining withdrawals to essential or deposits to transfer.
+  *(owner + implementation, M4)*
+- **Fun withdrawals become coin debt** with the fun formula, priced with today's reference amount
+  *including* the incomes created by the same import, and charged as `RECONCILIATION` ledger rows
+  (dedupe `fun:<expense>`). The confirmation dialog shows totals per category, the reference
+  amount, the total coin cost and the balance afterwards (red when it creates debt). The server
+  recomputes everything on confirm and refuses if the total differs from what was shown.
+  *(owner + implementation, M4)*
+- **Confirming is one transaction** under an advisory lock: all new rows are stored, entries
+  created and linked, and the import is marked completed with its counts (audited); the file is
+  deleted afterwards. *(implementation, M4)*
+- **The sample statement is generated, not committed.** `tests/fixtures/blu-statement.ts` builds a
+  fake Blu-like workbook (Persian headers, Jalali dates with Persian digits, Rial, title and totals
+  rows) for the tests; `npm run fixture:blu` writes it to the temp directory for manual testing.
+  This keeps the repository free of spreadsheet files (all `*.xlsx` stay git-ignored).
+  *(implementation, M4)*

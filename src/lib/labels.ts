@@ -54,3 +54,26 @@ export const ENTITY_LABELS: Record<string, string> = {
   BankImport: "تطبیق بانکی",
   BankTransaction: "تراکنش بانکی",
 };
+
+export const ESSENTIAL_CATEGORY_LABELS = {
+  RENT: "اجاره",
+  FOOD: "خوراک",
+  BILLS: "قبض‌ها",
+  TRANSPORT: "رفت‌وآمد",
+  OTHER: "سایر",
+} as const;
+
+export const MONEY_KIND_LABELS = {
+  INCOME: "درآمد",
+  ESSENTIAL: "هزینهٔ ضروری",
+  FUN: "خرید تفریحی",
+  INVESTMENT: "سرمایه‌گذاری‌شده",
+} as const;
+
+export const BANK_CATEGORY_LABELS = {
+  ESSENTIAL: "ضروری",
+  FUN: "تفریحی (سکه)",
+  INVESTMENT: "سرمایه‌گذاری",
+  INCOME: "درآمد",
+  TRANSFER: "انتقال بین حساب‌های خودم",
+} as const;
