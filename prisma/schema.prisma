@@ -199,20 +199,29 @@ model Task {
 }
 
 // ---------------------------------------------------------------------------
-// Money
+// Money. All amounts are in the app currency (Toman). The "spending account" and the
+// investment pot are virtual balances derived from these rows.
 // ---------------------------------------------------------------------------
 
+enum MoneyOrigin {
+  MANUAL
+  RECONCILIATION
+}
+
 model Income {
-  id               String    @id @default(uuid()) @db.Uuid
-  date             DateTime  @db.Date
-  amount           Decimal   @db.Decimal(16, 2)
+  id               String            @id @default(uuid()) @db.Uuid
+  date             DateTime          @db.Date
+  amount           Decimal           @db.Decimal(16, 2)
   source           String
-  // Split at creation time using the ratio effective on that day.
-  investmentAmount Decimal   @map("investment_amount") @db.Decimal(16, 2)
-  spendingAmount   Decimal   @map("spending_amount") @db.Decimal(16, 2)
-  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
-  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(3)
+  note             String?
+  origin           MoneyOrigin       @default(MANUAL)
+  // Split at creation with the ratio in effect that day; frozen by a DB trigger.
+  investmentAmount Decimal           @map("investment_amount") @db.Decimal(16, 2)
+  spendingAmount   Decimal           @map("spending_amount") @db.Decimal(16, 2)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt        DateTime?         @map("deleted_at") @db.Timestamptz(3)
+  bankTransactions BankTransaction[]
 
   @@index([date])
   @@map("income")
@@ -221,28 +230,36 @@ model Income {
 enum ExpenseKind {
   ESSENTIAL
   FUN
+  // Money actually moved into investments (e.g. buying crypto); never touches the spending account.
   INVESTMENT
 }
 
-enum ExpenseOrigin {
-  MANUAL
-  RECONCILIATION
+enum EssentialCategory {
+  RENT
+  FOOD
+  BILLS
+  TRANSPORT
+  OTHER
 }
 
 model Expense {
-  id                String           @id @default(uuid()) @db.Uuid
+  id                String             @id @default(uuid()) @db.Uuid
   kind              ExpenseKind
-  origin            ExpenseOrigin    @default(MANUAL)
-  date              DateTime         @db.Date
-  amount            Decimal          @db.Decimal(16, 2)
+  origin            MoneyOrigin        @default(MANUAL)
+  date              DateTime           @db.Date
+  amount            Decimal            @db.Decimal(16, 2)
+  // ESSENTIAL only.
+  essentialCategory EssentialCategory? @map("essential_category")
   // FUN only: the part of the amount that would have been spent anyway.
-  baseline          Decimal?         @db.Decimal(16, 2)
-  description       String
-  // FUN only: coins charged, frozen at creation time.
-  coinCost          Decimal?         @map("coin_cost") @db.Decimal(12, 2)
-  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
-  deletedAt         DateTime?        @map("deleted_at") @db.Timestamptz(3)
+  baseline          Decimal?           @db.Decimal(16, 2)
+  description       String?
+  // FUN only, frozen at creation: coins charged and the inputs of the formula.
+  coinCost          Decimal?           @map("coin_cost") @db.Decimal(12, 2)
+  referenceAmount   Decimal?           @map("reference_amount") @db.Decimal(16, 2)
+  coinsPerPercent   Float?             @map("coins_per_percent")
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt         DateTime?          @map("deleted_at") @db.Timestamptz(3)
   bankTransactions  BankTransaction[]
 
   @@index([date])
@@ -266,16 +283,21 @@ model BankColumnMapping {
 enum BankImportStatus {
   PENDING
   COMPLETED
+  CANCELLED
 }
 
 model BankImport {
-  id           String            @id @default(uuid()) @db.Uuid
-  fileName     String            @map("file_name")
-  status       BankImportStatus  @default(PENDING)
-  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  completedAt  DateTime?         @map("completed_at") @db.Timestamptz(3)
-  transactions BankTransaction[]
+  id             String            @id @default(uuid()) @db.Uuid
+  fileName       String            @map("file_name")
+  status         BankImportStatus  @default(PENDING)
+  // Rows stored / skipped as already imported; set on completion.
+  importedCount  Int?              @map("imported_count")
+  duplicateCount Int?              @map("duplicate_count")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt    DateTime?         @map("completed_at") @db.Timestamptz(3)
+  transactions   BankTransaction[]
 
+  @@index([status])
   @@map("bank_import")
 }
 
@@ -284,21 +306,37 @@ enum BankDirection {
   CREDIT
 }
 
+enum BankCategory {
+  ESSENTIAL
+  FUN
+  INVESTMENT
+  INCOME
+  // Between the owner's own accounts: kept for duplicate detection, otherwise ignored.
+  TRANSFER
+}
+
 model BankTransaction {
   id          String        @id @default(uuid()) @db.Uuid
   importId    String        @map("import_id") @db.Uuid
   import      BankImport    @relation(fields: [importId], references: [id])
   date        DateTime      @db.Date
+  // "HH:mm" or "HH:mm:ss" as printed on the statement, if mapped.
+  time        String?
+  // Always positive, in the app currency (converted from Rial when needed).
   amount      Decimal       @db.Decimal(16, 2)
   direction   BankDirection
   description String?
-  // Stable fingerprint to skip rows already imported from an overlapping statement.
+  balance     Decimal?      @db.Decimal(16, 2)
+  // SHA-256 of the normalized row plus its occurrence number; skips re-imported rows.
   fingerprint String        @unique
-  expenseId   String?       @map("expense_id") @db.Uuid
+  category    BankCategory
+  // True when linked to an entry recorded before the import (same amount, date ±1 day).
+  matched     Boolean       @default(false)
+  expenseId   String?       @unique @map("expense_id") @db.Uuid
   expense     Expense?      @relation(fields: [expenseId], references: [id])
-  // Set when the user categorized an unmatched withdrawal.
-  category    ExpenseKind?
-  resolvedAt  DateTime?     @map("resolved_at") @db.Timestamptz(3)
+  incomeId    String?       @unique @map("income_id") @db.Uuid
+  income      Income?       @relation(fields: [incomeId], references: [id])
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([importId])
   @@index([date])

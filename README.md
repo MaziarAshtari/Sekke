@@ -19,9 +19,11 @@ and fully logged days, and spend them on leisure time or on a slice of your spen
 The UI is Persian (RTL, Vazirmatn, Jalali calendar, Persian digits, Asia/Tehran time zone).
 Code, comments, logs and this README are in English.
 
-> **Status:** Milestones 1–3 of 5 — setup, Docker deployment, auth, database schema, coin ledger,
+> **Status:** Milestones 1–4 of 5 — setup, Docker deployment, auth, database schema, coin ledger,
 > audit log, server-side timers, time entries, coin earning rules, dashboard, todo tasks with
-> completion rewards, and leisure spending with coin debt. Money and statistics follow in later milestones.
+> completion rewards, leisure spending with coin debt, the money module (income split, essential
+> expenses, fun purchases paid in coins, investments) and Blu Bank Excel reconciliation.
+> Statistics follow in the last milestone.
 
 ## Stack
 
@@ -45,6 +47,14 @@ Code, comments, logs and this README are in English.
   ledger rows every 30 s while the timer runs, so the balance can go negative (coin debt).
 - **Task estimates and rewards are frozen at creation**; a trigger rejects any change to them.
 - **Days** are Asia/Tehran calendar days; weeks start on Saturday.
+- **Money** is in Toman. Each income is split into an investment share (record-only) and a
+  spending-account share; fun purchases cost
+  `(amount − baseline) / reference amount × 100 × coinsPerPercent` coins, with the reference amount
+  frozen on each purchase. Amounts, splits and coin terms are frozen by DB triggers.
+- **Reconciliation** reads a Blu Bank `.xlsx` statement through a remembered column mapping
+  (Rial or Toman, Jalali dates, Persian digits), skips rows already imported (per-row SHA-256
+  fingerprints), matches the rest to recorded entries (same amount, date ±1 day) and asks you to
+  categorize what is left. Fun withdrawals become coin debt.
 
 ## Security
 
@@ -58,7 +68,9 @@ Code, comments, logs and this README are in English.
 - CSRF: every non-GET request must carry a same-origin `Origin`/`Referer` header (checked in
   `src/proxy.ts`), and API route handlers additionally require a per-session HMAC token header.
 - Headers: nonce-based CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, strict referrer policy.
-- Uploaded bank statements are written to a Docker volume outside the repository and deleted after import.
+- Uploaded bank statements (`.xlsx`, max 5 MB) are written with mode 0600 to `UPLOAD_DIR` — the
+  `uploads` Docker volume at `/data/uploads`, outside the repository — and deleted after a
+  successful import or a cancellation. Abandoned uploads are removed after 24 hours.
 - The repository is public: `.env*` (except `.env.example`), backups, uploads and any spreadsheet or
   SQL dump files are git-ignored. The seed contains default settings only.
 
@@ -209,16 +221,21 @@ npm run dev
 | `npm test` | Unit tests (Vitest). Set `TEST_DATABASE_URL` to a migrated DB to also run database tests |
 | `npm run lint` / `npm run typecheck` | Static checks |
 | `npm run db:migrate` | Create a new migration during development |
+| `npm run fixture:blu` | Write a fake Blu-style statement (`.xlsx`) to the temp directory for trying reconciliation |
+
+In development, uploaded statements go to `$TMPDIR/sekke-uploads` unless `UPLOAD_DIR` is set (keep
+it outside the repository).
 
 ## Project structure
 
 ```
 prisma/              schema, migrations (with hand-written triggers), seed
-src/app/             routes: /login, /(app)/... pages, /api/health
+src/app/             routes: /login, /(app)/... pages, /api/health, /api/reconcile/upload
 src/components/      UI (shadcn/ui primitives in components/ui)
-src/lib/             pure helpers: time (Jalali/Tehran), formatting, settings schema, auth helpers
-src/server/          server-only services: auth, ledger, audit, settings
+src/lib/             pure helpers: time and Jalali parsing, formatting, settings schema, auth helpers,
+                     rules (coins, money, reconciliation)
+src/server/          server-only services: auth, ledger, audit, settings, timer, tasks, money, reconcile
 src/proxy.ts         auth gate, CSRF origin check, CSP nonce
 docker/              backup script
-tests/               unit tests and database-level tests
+tests/               unit tests, database-level tests and the generated fake Blu statement fixture
 ```
