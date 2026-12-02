@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+.yarn/*
+
+# Build output
+.next/
+out/
+build/
+dist/
+next-env.d.ts
+*.tsbuildinfo
+coverage/
+
+# Generated Prisma client
+src/generated/
+
+# Environment files (secrets). Only the placeholder template is committed.
+.env*
+!.env.example
+
+# Runtime data: never commit backups, uploaded statements or database dumps
+backups/
+uploads/
+data/
+*.xlsx
+*.xls
+*.csv
+*.sql
+!prisma/migrations/**/*.sql
+*.dump
+*.sql.gz
+*.dump.gz
+
+# Logs and OS noise
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+.DS_Store
+*.pem
+
+# Tooling
+.vercel
+.hoplite/

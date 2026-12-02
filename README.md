@@ -1,0 +1,186 @@
+# Sekke (سکه)
+
+A single-user, self-hosted productivity token economy. You earn **coins** for focused work, good sleep
+and fully logged days, and spend them on leisure time or on a slice of your spending money.
+
+The UI is Persian (RTL, Vazirmatn, Jalali calendar, Persian digits, Asia/Tehran time zone).
+Code, comments, logs and this README are in English.
+
+> **Status:** Milestone 1 of 5 — project setup, Docker deployment, auth, database schema,
+> coin ledger and audit log. Timers, tasks, money and statistics follow in later milestones.
+
+## Stack
+
+- Next.js 16 (App Router, TypeScript), Tailwind CSS 4, shadcn/ui, Framer Motion
+- PostgreSQL 17 + Prisma 7
+- Docker Compose: app, PostgreSQL, Caddy (automatic HTTPS), daily `pg_dump` backups
+
+## Design notes
+
+- **Ledger.** Coins live in the append-only `ledger_entry` table. Balance = `SUM(delta)`.
+  Rows are never modified; corrections are new rows that reference the corrected row.
+- **Audit log.** Every create/edit/delete writes to `audit_log` in the same transaction.
+- **Append-only at the database level.** Triggers on `ledger_entry`, `audit_log` and
+  `settings_version` reject `UPDATE`, `DELETE` and `TRUNCATE`
+  (see `prisma/migrations/*_init/migration.sql`).
+- **Versioned settings.** Every rule (coin values, break limits, manual-entry limits…) is stored as a
+  new `settings_version` row that takes effect from the **next** Tehran day. Today's rewards are always
+  computed with the rules that applied when the day started.
+- **One running timer.** A partial unique index guarantees at most one open time entry.
+- **Days** are Asia/Tehran calendar days; weeks start on Saturday.
+
+## Security
+
+- Single user, password hashed with Argon2id. The initial password comes from `INITIAL_PASSWORD`
+  and is only used if no user exists yet.
+- Sessions: random 256-bit token in an `httpOnly`, `Secure`, `SameSite=Strict` cookie
+  (`__Host-` prefix in production); only its SHA-256 hash is stored.
+- Login rate limiting: 5 failures per IP and 20 failures overall per 15 minutes.
+- CSRF: every non-GET request must carry a same-origin `Origin`/`Referer` header (checked in
+  `src/proxy.ts`), and API route handlers additionally require a per-session HMAC token header.
+- Headers: nonce-based CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, strict referrer policy.
+- Uploaded bank statements are written to a Docker volume outside the repository and deleted after import.
+- The repository is public: `.env*` (except `.env.example`), backups, uploads and any spreadsheet or
+  SQL dump files are git-ignored. The seed contains default settings only.
+
+## Deploying on Ubuntu
+
+These steps assume a fresh Ubuntu 22.04/24.04 server and a domain name you control.
+
+### 1. Point DNS at the server
+
+Create an `A` (and optionally `AAAA`) record for your domain, e.g. `sekke.example.com`, pointing to the
+server's public IP. Caddy needs this to obtain a Let's Encrypt certificate.
+
+### 2. Install Docker
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl git
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] \
+  https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo usermod -aG docker "$USER"   # log out and back in afterwards
+```
+
+### 3. Open the firewall
+
+```bash
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw allow 443/udp
+sudo ufw enable
+```
+
+### 4. Get the code and configure it
+
+```bash
+git clone https://github.com/MaziarAshtari/Sekke.git
+cd Sekke
+cp .env.example .env
+chmod 600 .env
+```
+
+Edit `.env` and replace every placeholder:
+
+| Variable | Notes |
+| --- | --- |
+| `DOMAIN`, `APP_URL` | Your domain, e.g. `sekke.example.com` and `https://sekke.example.com` |
+| `ACME_EMAIL` | Email for Let's Encrypt |
+| `POSTGRES_PASSWORD` | Use URL-safe characters only: `openssl rand -hex 32` |
+| `SESSION_SECRET` | `openssl rand -base64 48` |
+| `INITIAL_PASSWORD` | Your first login password (at least 10 characters) |
+| `BACKUP_CRON`, `BACKUP_KEEP` | Defaults: daily at 00:00 UTC (03:30 Tehran), keep 30 |
+
+### 5. Start
+
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose logs -f app
+```
+
+On start, the `migrate` service applies database migrations and seeds default settings and the user,
+then exits; the app starts once it succeeds. Open `https://<your domain>` and log in.
+
+After the first login you can remove `INITIAL_PASSWORD` from `.env` (it is ignored once the user exists).
+
+### Changing the password
+
+```bash
+docker compose run --rm -e NEW_PASSWORD='your-new-password' migrate npm run set-password
+```
+
+This also signs out every session.
+
+### Updating
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+### Backups
+
+The `backup` service writes `backups/sekke-YYYYMMDD-HHMMSS.dump` (custom `pg_dump` format) on the
+`BACKUP_CRON` schedule and keeps the newest `BACKUP_KEEP` files. To take one immediately:
+
+```bash
+docker compose exec backup /usr/local/bin/sekke-backup.sh run
+```
+
+Copy the `backups/` directory off the server regularly (e.g. with `rsync` or `rclone`).
+
+To restore into the running database (this replaces existing data):
+
+```bash
+docker compose stop app
+docker compose exec -T db pg_restore --clean --if-exists --no-owner \
+  -U "$POSTGRES_USER" -d "$POSTGRES_DB" < backups/sekke-YYYYMMDD-HHMMSS.dump
+docker compose start app
+```
+
+(Run `set -a; . ./.env; set +a` first so `$POSTGRES_USER` and `$POSTGRES_DB` are defined.)
+
+## Local development
+
+Requirements: Node.js 22+ and a PostgreSQL database.
+
+```bash
+npm install
+cat > .env.local <<'EOF'
+DATABASE_URL=postgresql://postgres@127.0.0.1:5432/sekke
+SESSION_SECRET=a-local-development-secret-of-32-chars-or-more
+INITIAL_PASSWORD=local-dev-password
+COOKIE_SECURE=false
+EOF
+set -a; . ./.env.local; set +a
+npx prisma migrate deploy
+npm run db:seed
+npm run dev
+```
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Development server |
+| `npm test` | Unit tests (Vitest). Set `TEST_DATABASE_URL` to a migrated DB to also run database tests |
+| `npm run lint` / `npm run typecheck` | Static checks |
+| `npm run db:migrate` | Create a new migration during development |
+
+## Project structure
+
+```
+prisma/              schema, migrations (with hand-written triggers), seed
+src/app/             routes: /login, /(app)/... pages, /api/health
+src/components/      UI (shadcn/ui primitives in components/ui)
+src/lib/             pure helpers: time (Jalali/Tehran), formatting, settings schema, auth helpers
+src/server/          server-only services: auth, ledger, audit, settings
+src/proxy.ts         auth gate, CSRF origin check, CSP nonce
+docker/              backup script
+tests/               unit tests and database-level tests
+```

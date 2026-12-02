@@ -1,0 +1,48 @@
+import type { LedgerReason, TimeCategory } from "@/generated/prisma/enums";
+
+export const LEDGER_REASON_LABELS: Record<LedgerReason, string> = {
+  SESSION: "جلسهٔ تمرکز",
+  NO_SOCIAL_MEDIA: "بدون شبکهٔ اجتماعی",
+  TASK_COMPLETED: "تکمیل کار",
+  SLEEP_WAKE: "بیداری به‌موقع",
+  SLEEP_BED: "خواب به‌موقع",
+  FULL_DAY_LOGGED: "ثبت کامل روز",
+  LEISURE: "تفریح",
+  MONEY: "برداشت پول",
+  FUN_PURCHASE: "خرید تفریحی",
+  RECONCILIATION: "تطبیق بانکی",
+  CORRECTION: "اصلاحیه",
+};
+
+export const CATEGORY_LABELS: Record<TimeCategory | "UNLOGGED", string> = {
+  WORK: "کار",
+  BREAK: "استراحت",
+  WASTE: "اتلاف",
+  SLEEP: "خواب",
+  LEISURE: "تفریح",
+  UNLOGGED: "ثبت‌نشده",
+};
+
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  CREATE: "ایجاد",
+  UPDATE: "ویرایش",
+  DELETE: "حذف",
+  LOGIN: "ورود",
+  LOGIN_FAILED_LOCKOUT: "قفل ورود",
+  LOGOUT: "خروج",
+  PASSWORD_CHANGE: "تغییر رمز",
+  SETTINGS_SCHEDULED: "تغییر تنظیمات",
+};
+
+export const ENTITY_LABELS: Record<string, string> = {
+  AppUser: "کاربر",
+  Session: "نشست",
+  SettingsVersion: "تنظیمات",
+  LedgerEntry: "دفتر سکه",
+  TimeEntry: "ثبت زمان",
+  Task: "کار",
+  Income: "درآمد",
+  Expense: "هزینه",
+  BankImport: "تطبیق بانکی",
+  BankTransaction: "تراکنش بانکی",
+};

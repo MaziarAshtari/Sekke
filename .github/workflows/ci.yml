@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: sekke
+          POSTGRES_PASSWORD: sekke
+          POSTGRES_DB: sekke_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sekke" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://sekke:sekke@localhost:5432/sekke_test
+      TEST_DATABASE_URL: postgresql://sekke:sekke@localhost:5432/sekke_test
+      # Placeholder used only by the CI build; not a real secret.
+      SESSION_SECRET: ci-only-placeholder-secret-0123456789abcdef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma migrate deploy
+      - run: npm run db:seed
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose file
+        run: cp .env.example .env && docker compose config --quiet
+      - name: Build images
+        run: |
+          docker build --target builder -t sekke-migrate:ci .
+          docker build --target runner -t sekke-app:ci .
