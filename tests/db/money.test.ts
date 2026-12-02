@@ -216,7 +216,8 @@ describe.skipIf(!url)("money and reconciliation", () => {
       if (r.status !== "unmatched") continue;
       decisions[r.key] = r.direction === "DEBIT" ? { category: "ESSENTIAL", essentialCategory: "OTHER" } : { category: "TRANSFER" };
     }
-    const unmatch = [groceryRow.key];
+    // A key of a row that had no match is harmless and not counted as an undone match.
+    const unmatch = [groceryRow.key, analysis.rows.find((r) => r.status === "unmatched")!.key];
     // Without a category for the unmatched row, confirming is refused.
     await expect(reconcile.commitImport(preview.id, preview.mapping, decisions, 0, unmatch)).rejects.toMatchObject({ code: "undecided" });
 

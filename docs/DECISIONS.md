@@ -292,3 +292,6 @@ implementation and presented for review in the milestone PR).
   undone row keys on preview and confirm and treats those rows as unmatched. The entry they had
   matched stays unlinked and is not re-matched to another row in that import. The number of
   undone matches is recorded in the import's audit row. *(owner + implementation, M4 review)*
+- **The import audit row counts only matches that were really undone.** `matchesUndone` is the number
+  of submitted row keys that had an automatic match in that analysis; keys of rows that were
+  unmatched anyway (or already imported) are ignored and not counted. *(implementation, M4 review)*
