@@ -295,3 +295,101 @@ implementation and presented for review in the milestone PR).
 - **The import audit row counts only matches that were really undone.** `matchesUndone` is the number
   of submitted row keys that had an automatic match in that analysis; keys of rows that were
   unmatched anyway (or already imported) are ignored and not counted. *(implementation, M4 review)*
+
+## Statistics (M5)
+
+- **Aggregation runs in SQL per Tehran day.** Day windows are computed in TypeScript (same
+  `startOfDay` as everywhere else) and passed to Postgres as arrays; each completed entry is
+  joined to every day window it overlaps and clipped to it, so an entry crossing midnight
+  counts on both days. A GiST index on each entry's span (`time_entry_span_idx`, hand-written
+  in the M5 migration) finds entries overlapping a range, including ones that started before
+  it. Entries never overlap (one timer, checked manual entries), so per-day totals are sums.
+  *(implementation, M5)*
+- **The running timer is counted as it will be recorded**: a focus session as WORK up to its
+  planned end and then as the automatic break (BREAK up to `breakMaxMinutes`, WASTE after), a
+  break as BREAK then WASTE, anything else up to now. *(implementation, M5)*
+- **UNLOGGED** is the elapsed part of each day not covered by any entry; today is partial and
+  future days are empty. *(implementation, M5)*
+- **Range switch**: week (Jalali, Saturday to Friday), Jalali month, or a custom Jalali
+  range of at most 366 days (reversed bounds are swapped, invalid input falls back to the last
+  30 days). Week and month have previous/next navigation and cannot go into the future. The
+  range lives in the URL (`?range=month&offset=-1`, `?range=custom&from=…&to=…`).
+  *(implementation, M5)*
+- **Coins chart**: earned (positive ledger rows) and spent (negative rows) per attributed day,
+  exactly like the dashboard card; corrections and refunds count as earned. The balance line is
+  the balance at the end of each day (all rows attributed up to that day). *(implementation, M5)*
+- **Sessions chart** counts qualifying focus sessions (≥ the day's `minSessionMinutes`) by
+  start day, like the dashboard, and the share of them marked "no social media".
+  *(implementation, M5)*
+- **Sleep chart**: one point per wake-up day, from that day's night sleep, the longest
+  completed sleep ending on it that lasts at least `minSleepMinutesForBonus` (naps are left out,
+  as for the bonuses). Both series share one axis measured from 18:00 of the previous evening,
+  so bedtimes around midnight and morning wake times are continuous. Targets are drawn per day
+  from the settings in effect that day. *(implementation, M5)*
+- **Top tasks**: up to 8 tasks ranked by linked WORK time inside the selected range (sessions
+  clipped to the range; a running session counts up to now, capped at its planned length).
+  Done and cancelled tasks are included and labeled. *(implementation, M5)*
+- **Heatmap**: WORK hours for one Jalali year (1 Farvardin to the end of Esfand), columns are
+  Saturday-first weeks, right to left. Fixed buckets: none, under 2 h, under 4 h, under 6 h,
+  6 h or more (fixed so colors mean the same across years). Previous years are reachable with
+  `?year=`. On narrow screens it scrolls to today. *(implementation, M5)*
+- **Summary cards compare this week so far with the same weekdays of last week** (Saturday to
+  today against Saturday to the same weekday a week earlier, whole days), so a partial week is
+  not compared with a full one. Cards: work hours, coins earned (spent shown below), waste hours
+  (an increase is shown red) and average wake-up time (earlier is shown green).
+  *(implementation, M5)*
+
+## PWA and background notifications (M5)
+
+- **Installable PWA**: `app/manifest.ts` (name «سکه», `lang: fa`, `dir: rtl`, standalone,
+  dark theme color, 192/512 PNG icons and a maskable icon, Apple touch icon). The PNGs are
+  rendered from the coin mark by `scripts/make-icons.mjs` and committed. *(implementation, M5)*
+- **Service worker (`public/sw.js`) caches only the offline page and its icon.** Page loads go
+  to the network; when it fails, the cached `/offline` page is shown. API calls, server actions
+  and assets are never intercepted, so nothing can be written offline and no stale data is
+  shown. `/offline` is static HTML with inline styles and no scripts (works under the CSP).
+  *(spec + implementation, M5)*
+- **Web Push via VAPID** (`web-push` package). `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and
+  `VAPID_SUBJECT` come from the environment; without all three, push is off and the settings
+  card says so. Malformed keys (e.g. the `.env.example` placeholders) also only turn push off,
+  with a warning in the log, instead of stopping the app. *(owner + implementation, M5)*
+- **The server schedules the notifications**: a scheduler started from `instrumentation.ts`
+  checks the running timer every 15 s and sets a one-off timeout when the next event is closer
+  than that. Events: session end (planned end), break end (`breakMaxMinutes` after the break
+  started; from then on it is waste), leisure balance reaching zero (not when leisure started
+  at or below zero, matching the in-app alert) and each "still on leisure?" check (a
+  confirmation moves the next one). *(owner + implementation, M5)*
+- **Each event is sent once**: its key (e.g. `session-end:<entry>`, `leisure-check:<entry>:<due
+  ms>`) is inserted into `push_delivery` before sending; a second tick, a parallel process or a
+  restart finds the key and skips it. Events first noticed more than 5 minutes late (server was
+  down) are dropped, as in-tab alerts are. A delivery that fails temporarily is not retried.
+  Delivery rows older than 30 days are purged hourly. *(implementation, M5)*
+- **Messages go to every subscribed device** with a 10-minute TTL and high urgency.
+  Subscriptions the push service reports as gone (404/410) are deleted (audited with reason
+  `expired`); other failures increment `failure_count`. *(implementation, M5)*
+- **Subscriptions are per device** (`push_subscription`, unique endpoint). Creating, replacing
+  keys and deleting are audited with the push-service host and user agent only, never the
+  endpoint path or keys. Endpoints must be public HTTPS hosts on the default port (no IP
+  literals, localhost or internal names), so a stored subscription cannot make the server call
+  internal services. *(implementation, M5)*
+- **Settings card**: a per-device switch (takes effect immediately; it is not a versioned
+  setting) and a "send test notification" button that sends only to this device. It explains
+  when the browser blocks notifications or does not support push (on iPhone: add to the home
+  screen first). *(owner + implementation, M5)*
+- **No duplicate alerts**: in-tab alerts use the same texts and tags as the pushes. On a
+  device with push enabled (remembered in localStorage) the tab plays the sound but skips its
+  own notification. In-tab notifications are shown through the service worker when one is
+  active, which also makes them work on Android Chrome. *(implementation, M5)*
+
+## Polish (M5)
+
+- **Every app page has a loading skeleton (`loading.tsx`), an error state (`(app)/error.tsx`
+  with retry, plus `global-error.tsx`) and a not-found page.** Empty lists use one shared
+  `EmptyState` component. *(implementation, M5)*
+- **Animations**: one short page entrance (`(app)/template.tsx`) and fade-ins for empty states
+  and cards; Framer Motion and Recharts follow the OS "reduce motion" setting.
+  *(implementation, M5)*
+- **Accessibility basics**: skip link to the main content, `aria-current` on navigation and
+  tab links, visible focus rings on custom links, labeled charts (`role="img"` with a Persian
+  description), labeled heatmap cells and legend, `aria-live` status on the push switch.
+  *(implementation, M5)*

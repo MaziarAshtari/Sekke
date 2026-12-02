@@ -1,5 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import { ListTodo } from "lucide-react";
+import { EmptyState } from "@/components/empty-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/page-header";
 import { CreateTaskForm, TaskCard } from "@/components/tasks/task-card";
@@ -46,8 +48,9 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
           <Link
             key={t.key}
             href={t.param ? `/tasks?status=${t.param}` : "/tasks"}
+            aria-current={status === t.key ? "page" : undefined}
             className={cn(
-              "rounded-lg px-4 py-1.5 text-sm font-medium transition-colors",
+              "rounded-lg px-4 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               status === t.key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -57,7 +60,11 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
       </div>
 
       {tasks.length === 0 ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">کاری در این فهرست نیست.</p>
+        <EmptyState
+          icon={ListTodo}
+          title="کاری در این فهرست نیست."
+          description={status === "OPEN" ? "یک کار با تخمین زمان بسازید؛ با تمام کردنش پاداش می‌گیرید." : undefined}
+        />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {tasks.map((t) => (

@@ -26,6 +26,24 @@ export async function getSettings(day: DayKey = dayKeyOf(), db: DbOrTx = getDb()
   return v ? parseStoredSettings(v.values) : DEFAULT_SETTINGS;
 }
 
+/**
+ * Loads every settings version once and returns a lookup of the settings in effect on any day.
+ * Used by statistics, which need the rules of many days at once.
+ */
+export async function getSettingsByDay(db: DbOrTx = getDb()): Promise<(day: DayKey) => Settings> {
+  const versions = await loadVersions(db);
+  const cache = new Map<DayKey, Settings>();
+  return (day) => {
+    let s = cache.get(day);
+    if (!s) {
+      const v = selectSettingsVersion(versions, day);
+      s = v ? parseStoredSettings(v.values) : DEFAULT_SETTINGS;
+      cache.set(day, s);
+    }
+    return s;
+  };
+}
+
 /** The newest scheduled version that has not taken effect yet, if any. */
 export async function getPendingSettings(db: DbOrTx = getDb()) {
   const tomorrow = addDays(dayKeyOf(), 1);

@@ -35,3 +35,39 @@ export function cookieSecure(): boolean {
   if (e.COOKIE_SECURE) return e.COOKIE_SECURE === "true";
   return e.NODE_ENV === "production";
 }
+
+// Web Push is optional and validated on its own: a missing or malformed key turns push off
+// (with a warning) instead of stopping the whole app. Generate keys with
+// `npx web-push generate-vapid-keys`. Docker Compose passes unset variables as empty strings.
+const pushSchema = z.object({
+  VAPID_PUBLIC_KEY: z.string().regex(/^[A-Za-z0-9_-]{80,100}$/, "must be a base64url public key"),
+  VAPID_PRIVATE_KEY: z.string().regex(/^[A-Za-z0-9_-]{40,50}$/, "must be a base64url private key"),
+  // Contact for push services: "mailto:you@example.com" or an https URL.
+  VAPID_SUBJECT: z.string().regex(/^(mailto:\S+@\S+|https:\/\/\S+)$/, "must start with mailto: or https://"),
+});
+
+export type PushConfig = { publicKey: string; privateKey: string; subject: string };
+
+let pushCached: { value: PushConfig | null } | undefined;
+
+/** VAPID settings, or null when Web Push is not configured or misconfigured. */
+export function pushConfig(): PushConfig | null {
+  if (pushCached) return pushCached.value;
+  const vars = {
+    VAPID_PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY?.trim() ?? "",
+    VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY?.trim() ?? "",
+    VAPID_SUBJECT: process.env.VAPID_SUBJECT?.trim() ?? "",
+  };
+  let value: PushConfig | null = null;
+  if (vars.VAPID_PUBLIC_KEY || vars.VAPID_PRIVATE_KEY) {
+    const parsed = pushSchema.safeParse(vars);
+    if (parsed.success) {
+      value = { publicKey: parsed.data.VAPID_PUBLIC_KEY, privateKey: parsed.data.VAPID_PRIVATE_KEY, subject: parsed.data.VAPID_SUBJECT };
+    } else {
+      const issues = parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ");
+      console.warn(`[push] Web Push disabled, invalid VAPID configuration: ${issues}`);
+    }
+  }
+  pushCached = { value };
+  return value;
+}

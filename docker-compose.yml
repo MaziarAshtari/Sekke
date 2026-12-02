@@ -51,6 +51,10 @@ services:
       PROXY_SECRET: ${PROXY_SECRET:?set PROXY_SECRET in .env}
       INITIAL_PASSWORD: ${INITIAL_PASSWORD:-}
       SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-30}
+      # Web Push (optional; empty turns background notifications off).
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
     volumes:
       # Bank statements are stored here temporarily and deleted after import.
       - uploads:/data/uploads

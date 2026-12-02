@@ -342,3 +342,35 @@ model BankTransaction {
   @@index([date])
   @@map("bank_transaction")
 }
+
+// ---------------------------------------------------------------------------
+// Web Push (M5)
+// ---------------------------------------------------------------------------
+
+// One row per browser/device that enabled background notifications.
+model PushSubscription {
+  id            String    @id @default(uuid()) @db.Uuid
+  endpoint      String    @unique
+  p256dh        String
+  auth          String
+  userAgent     String?   @map("user_agent")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSuccessAt DateTime? @map("last_success_at") @db.Timestamptz(3)
+  failureCount  Int       @default(0) @map("failure_count")
+
+  @@map("push_subscription")
+}
+
+// Each scheduled notification is claimed here before it is sent, so it goes out once
+// even across restarts. Key examples: "session-end:<entry id>", "leisure-check:<entry id>:<due ms>".
+model PushDelivery {
+  key       String   @id
+  kind      String
+  dueAt     DateTime @map("due_at") @db.Timestamptz(3)
+  sentAt    DateTime @default(now()) @map("sent_at") @db.Timestamptz(3)
+  // Number of subscriptions that accepted the message.
+  delivered Int      @default(0)
+
+  @@index([sentAt])
+  @@map("push_delivery")
+}

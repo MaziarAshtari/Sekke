@@ -19,6 +19,7 @@ import { LedgerGroupList } from "@/components/ledger-groups";
 import { getActiveTimerDTO, getDayOverview, requestTime } from "@/server/day";
 import { requireSession } from "@/server/auth/session";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/empty-state";
 
 export default async function DashboardPage() {
   await requireSession();
@@ -123,9 +124,11 @@ export default async function DashboardPage() {
         </CardHeader>
         <CardContent>
           {topTasks.length === 0 ? (
-            <p className="py-4 text-center text-sm text-muted-foreground">
-              کار بازی ندارید. <Link href="/tasks" className="text-primary underline-offset-4 hover:underline">یک کار بسازید</Link>.
-            </p>
+            <EmptyState icon={ListTodo} title="کار بازی ندارید." className="py-6">
+              <Link href="/tasks" className="text-sm text-primary underline-offset-4 hover:underline">
+                یک کار بسازید
+              </Link>
+            </EmptyState>
           ) : (
             <ul className="divide-y divide-border">
               {topTasks.map((t) => (
@@ -156,7 +159,7 @@ export default async function DashboardPage() {
         </CardHeader>
         <CardContent className="px-0">
           {todayLedger.length === 0 ? (
-            <p className="py-4 text-center text-sm text-muted-foreground">امروز هنوز سکه‌ای جابه‌جا نشده است.</p>
+            <EmptyState icon={Coins} title="امروز هنوز سکه‌ای جابه‌جا نشده است." className="py-6" />
           ) : (
             <LedgerGroupList groups={todayLedger.slice(0, 8)} showDay={false} />
           )}

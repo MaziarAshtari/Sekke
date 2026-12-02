@@ -19,16 +19,17 @@ and fully logged days, and spend them on leisure time or on a slice of your spen
 The UI is Persian (RTL, Vazirmatn, Jalali calendar, Persian digits, Asia/Tehran time zone).
 Code, comments, logs and this README are in English.
 
-> **Status:** Milestones 1–4 of 5 — setup, Docker deployment, auth, database schema, coin ledger,
+> **Status:** all five milestones: setup, Docker deployment, auth, database schema, coin ledger,
 > audit log, server-side timers, time entries, coin earning rules, dashboard, todo tasks with
 > completion rewards, leisure spending with coin debt, the money module (income split, essential
-> expenses, fun purchases paid in coins, investments) and Blu Bank Excel reconciliation.
-> Statistics follow in the last milestone.
+> expenses, fun purchases paid in coins, investments), Blu Bank Excel reconciliation, statistics,
+> and an installable PWA with background (Web Push) notifications.
 
 ## Stack
 
 - Next.js 16 (App Router, TypeScript), Tailwind CSS 4, shadcn/ui, Framer Motion
 - PostgreSQL 17 + Prisma 7
+- Recharts for the statistics, `web-push` for background notifications
 - Docker Compose: app, PostgreSQL, Caddy (automatic HTTPS), daily `pg_dump` backups
 
 ## Design notes
@@ -55,6 +56,15 @@ Code, comments, logs and this README are in English.
   (Rial or Toman, Jalali dates, Persian digits), skips rows already imported (per-row SHA-256
   fingerprints), matches the rest to recorded entries (same amount, date ±1 day) and asks you to
   categorize what is left. Fun withdrawals become coin debt.
+- **Statistics** are aggregated per Tehran day in SQL: entries are split at each midnight by
+  joining them to the day windows, found through a GiST index on each entry's time span.
+  Week / Jalali month / custom ranges, a yearly work heatmap (Saturday-first weeks) and
+  week-over-week summary cards.
+- **PWA**: web app manifest, a service worker that shows an offline page when the server is
+  unreachable (nothing is cached or written offline), and Web Push. A scheduler in the app
+  process sends session end, break end, leisure-balance-zero and "still on leisure?"
+  notifications to every subscribed device, even with no tab open; each event is recorded in
+  `push_delivery` before sending so it goes out once.
 
 ## Security
 
@@ -127,9 +137,23 @@ Edit `.env` and replace every placeholder:
 | `SESSION_SECRET` | `openssl rand -base64 48` |
 | `PROXY_SECRET` | `openssl rand -hex 32` — shared by Caddy and the app (see below) |
 | `INITIAL_PASSWORD` | Your first login password (at least 10 characters) |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Web Push key pair, see [Background notifications](#background-notifications-web-push). Leave both empty to turn push off |
+| `VAPID_SUBJECT` | Contact for push services: `mailto:you@example.com` (or an `https://` URL) |
 | `BACKUP_CRON`, `BACKUP_KEEP` | Defaults: daily at 00:00 UTC (03:30 Tehran), keep 30 |
 
-### 5. Start
+### 5. Generate the Web Push keys
+
+Background notifications need a VAPID key pair, generated once per installation:
+
+```bash
+docker run --rm node:24-alpine npx -y web-push@4 generate-vapid-keys
+```
+
+Copy the printed public and private keys into `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`. The private
+key is a secret: keep it only in `.env`. (After the first build you can also run
+`docker compose run --rm --no-deps migrate npx web-push generate-vapid-keys`.)
+
+### 6. Start
 
 ```bash
 docker compose up -d --build
@@ -138,9 +162,34 @@ docker compose logs -f app
 ```
 
 On start, the `migrate` service applies database migrations and seeds default settings and the user,
-then exits; the app starts once it succeeds. Open `https://<your domain>` and log in.
+then exits; the app starts once it succeeds. Open `https://<your domain>` and log in. The app log
+should show `[leisure] Ticker started` and `[push] Scheduler started`.
 
 After the first login you can remove `INITIAL_PASSWORD` from `.env` (it is ignored once the user exists).
+
+### 7. Install the app and turn on notifications
+
+- **Android (Chrome)**: open the site, then menu → *Install app* (or *Add to Home screen*).
+- **Desktop (Chrome/Edge)**: the install icon at the end of the address bar.
+- **iPhone/iPad (Safari, iOS 16.4+)**: Share → *Add to Home Screen*, then open Sekke from the home
+  screen. Push works only in the installed app on iOS.
+
+Then go to **Settings → اعلان‌های پس‌زمینه**, switch it on for this device, allow notifications and
+press **ارسال اعلان آزمایشی** (send test notification). Repeat on every device that should get alerts.
+
+### Background notifications (Web Push)
+
+The app process checks the running timer every 15 seconds and sends a push to every subscribed device
+when a focus session ends, a break reaches its maximum length, the leisure balance reaches zero, or a
+leisure timer needs the "still on leisure?" check. It works with every browser tab closed. Events the
+server notices more than 5 minutes late (for example because it was down) are skipped.
+
+- The app container needs outbound HTTPS to the browsers' push services (Google FCM, Mozilla,
+  Apple). It has it through the `web` network; no inbound port is needed.
+- Generating new VAPID keys invalidates every existing subscription: switch notifications off and on
+  again on each device afterwards.
+- `docker compose logs app | grep '\[push\]'` shows deliveries and failures (only the push service
+  host is logged, never the subscription URL).
 
 ### Network exposure
 
@@ -170,10 +219,24 @@ This also signs out every session.
 
 ### Updating
 
+Take a backup first (migrations only move forward), then pull and rebuild:
+
 ```bash
+cd Sekke
+docker compose exec backup /usr/local/bin/sekke-backup.sh run
 git pull
 docker compose up -d --build
+docker compose ps                 # migrate: exited (0); app, db, caddy: running/healthy
+docker compose logs --tail=50 app
+docker image prune -f             # remove the previous, now unused images
 ```
+
+`up --build` rebuilds the images, runs the new migrations in the one-shot `migrate` service and only
+then replaces the app container. If `migrate` fails, the old app keeps running; read
+`docker compose logs migrate`. Check `.env.example` after pulling for new variables.
+
+To go back to an earlier version: `git checkout <commit>` and `docker compose up -d --build`. If the
+newer version had applied migrations, restore the backup taken before the update (below) as well.
 
 ### Backups
 
@@ -182,20 +245,47 @@ The `backup` service writes `backups/sekke-YYYYMMDD-HHMMSS.dump` (custom `pg_dum
 
 ```bash
 docker compose exec backup /usr/local/bin/sekke-backup.sh run
+ls -lh backups/
 ```
 
-Copy the `backups/` directory off the server regularly (e.g. with `rsync` or `rclone`).
-
-To restore into the running database (this replaces existing data):
+The dumps contain everything (ledger, audit log, money records, push subscriptions), so treat them
+like the database itself. Copy the `backups/` directory off the server regularly, for example from
+your own machine:
 
 ```bash
+rsync -av --delete user@server:Sekke/backups/ ~/sekke-backups/
+```
+
+(or with `rclone` to encrypted cloud storage). Also keep a copy of `.env` somewhere safe: without
+`SESSION_SECRET` and the VAPID keys you can still restore, but all sessions and push subscriptions
+must be recreated.
+
+### Restoring
+
+Load the environment so `$POSTGRES_USER` and `$POSTGRES_DB` are defined, stop the app, restore, and
+start it again (this replaces all existing data):
+
+```bash
+set -a; . ./.env; set +a
 docker compose stop app
 docker compose exec -T db pg_restore --clean --if-exists --no-owner \
   -U "$POSTGRES_USER" -d "$POSTGRES_DB" < backups/sekke-YYYYMMDD-HHMMSS.dump
 docker compose start app
 ```
 
-(Run `set -a; . ./.env; set +a` first so `$POSTGRES_USER` and `$POSTGRES_DB` are defined.)
+To restore on a new server: follow the deployment steps 1–5 with the same `.env`, start only the
+database with `docker compose up -d db`, run the restore commands above, then `docker compose up -d
+--build`. The `migrate` service applies any migrations newer than the backup.
+
+To test a backup without touching the live data, restore it into a scratch database:
+
+```bash
+docker compose exec db createdb -U "$POSTGRES_USER" restore_test
+docker compose exec -T db pg_restore --no-owner -U "$POSTGRES_USER" -d restore_test \
+  < backups/sekke-YYYYMMDD-HHMMSS.dump
+docker compose exec db psql -U "$POSTGRES_USER" -d restore_test -c "SELECT count(*) FROM ledger_entry"
+docker compose exec db dropdb -U "$POSTGRES_USER" restore_test
+```
 
 ## Local development
 
@@ -223,6 +313,11 @@ npm run dev
 | `npm run db:migrate` | Create a new migration during development |
 | `npm run fixture:blu` | Write a fake Blu-style statement (`.xlsx`) to the temp directory for trying reconciliation |
 
+Web Push works on `http://localhost` (browsers treat it as secure): generate keys with
+`npx web-push generate-vapid-keys` and add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` to
+`.env.local`. `node scripts/make-icons.mjs` re-renders the PWA icons in `public/icons` from
+`src/app/icon.svg`.
+
 In development, uploaded statements go to `$TMPDIR/sekke-uploads` unless `UPLOAD_DIR` is set (keep
 it outside the repository).
 
@@ -230,12 +325,16 @@ it outside the repository).
 
 ```
 prisma/              schema, migrations (with hand-written triggers), seed
-src/app/             routes: /login, /(app)/... pages, /api/health, /api/reconcile/upload
+src/app/             routes: /login, /(app)/... pages, /api/health, /api/reconcile/upload,
+                     /offline, manifest.webmanifest
 src/components/      UI (shadcn/ui primitives in components/ui)
 src/lib/             pure helpers: time and Jalali parsing, formatting, settings schema, auth helpers,
-                     rules (coins, money, reconciliation)
-src/server/          server-only services: auth, ledger, audit, settings, timer, tasks, money, reconcile
+                     rules (coins, money, reconciliation, statistics, push scheduling)
+src/server/          server-only services: auth, ledger, audit, settings, timer, tasks, money, reconcile,
+                     stats, push (and the push scheduler started from src/instrumentation.ts)
 src/proxy.ts         auth gate, CSRF origin check, CSP nonce
+public/sw.js         service worker (offline page, push display)
+public/icons/        PWA icons (rendered by scripts/make-icons.mjs)
 docker/              backup script
 tests/               unit tests, database-level tests and the generated fake Blu statement fixture
 ```

@@ -2,7 +2,8 @@
 
 import { useTransition } from "react";
 import { toast } from "sonner";
-import { Check, Lock, Trash2 } from "lucide-react";
+import { Check, Clock, Lock, Trash2 } from "lucide-react";
+import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
 import { CATEGORY_LABELS } from "@/lib/labels";
 import { formatDuration } from "@/lib/format";
@@ -26,7 +27,7 @@ export function DayEntries({ entries, now, locked }: { entries: DayEntryDTO[]; n
   const sorted = [...entries].sort((a, b) => b.start - a.start);
 
   if (sorted.length === 0) {
-    return <p className="py-6 text-center text-sm text-muted-foreground">امروز هنوز چیزی ثبت نشده است.</p>;
+    return <EmptyState icon={Clock} title="امروز هنوز چیزی ثبت نشده است." description="یک جلسهٔ تمرکز شروع کنید یا زمان را دستی ثبت کنید." className="py-6" />;
   }
 
   return (

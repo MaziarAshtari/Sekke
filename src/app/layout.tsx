@@ -8,6 +8,9 @@ export const metadata: Metadata = {
   title: { default: "سکه", template: "%s · سکه" },
   description: "سامانهٔ شخصی بهره‌وری با اقتصاد سکه",
   applicationName: "Sekke",
+  icons: { apple: "/icons/apple-touch-icon.png" },
+  appleWebApp: { capable: true, title: "سکه", statusBarStyle: "black-translucent" },
+  formatDetection: { telephone: false },
 };
 
 export const viewport: Viewport = {

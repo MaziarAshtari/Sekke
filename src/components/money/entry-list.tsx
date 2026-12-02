@@ -12,6 +12,7 @@ import { formatJalaliDay } from "@/lib/time";
 import { deleteMoneyEntryAction } from "@/app/(app)/money/actions";
 import type { MoneyEntryView } from "@/server/money";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/empty-state";
 
 const KIND_TONE = {
   INCOME: "text-cat-work",
@@ -34,7 +35,7 @@ export function MoneyEntryList({ entries, currency }: { entries: MoneyEntryView[
     });
   }
 
-  if (entries.length === 0) return <p className="py-6 text-center text-sm text-muted-foreground">هنوز چیزی ثبت نشده است.</p>;
+  if (entries.length === 0) return <EmptyState icon={Landmark} title="هنوز چیزی ثبت نشده است." className="py-6" />;
 
   return (
     <>
