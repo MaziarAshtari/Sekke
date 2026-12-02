@@ -33,6 +33,7 @@ export const CATEGORY_COLORS: Record<StatCategory, string> = {
   UNLOGGED: "var(--cat-unlogged)",
 };
 
+// Secondary axes (balance, rate) use their line's color so the two scales are told apart.
 const TICK = { fill: "var(--muted-foreground)", fontSize: 11 };
 const GRID = "var(--border)";
 const HEIGHT = 280;
@@ -81,7 +82,7 @@ function TooltipBox({ title, rows, footer }: { title: string; rows: Row[]; foote
 }
 
 function legendFormatter(value: string) {
-  return <span className="text-xs text-muted-foreground">{value}</span>;
+  return <span className="px-1 text-xs text-muted-foreground">{value}</span>;
 }
 
 function hours(value: number) {
@@ -144,7 +145,7 @@ export function CoinsChart({ data }: { data: CoinsDatum[] }) {
         <CartesianGrid vertical={false} stroke={GRID} />
         <XAxis dataKey="label" reversed tick={TICK} tickLine={false} axisLine={false} minTickGap={8} />
         <YAxis yAxisId="day" orientation="right" tick={TICK} tickLine={false} axisLine={false} width={40} tickFormatter={(v: number) => formatNumber(v)} />
-        <YAxis yAxisId="balance" orientation="left" tick={TICK} tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => formatNumber(v)} />
+        <YAxis yAxisId="balance" orientation="left" tick={{ ...TICK, fill: "var(--coin)" }} tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => formatNumber(v)} />
         <Tooltip
           cursor={{ fill: "var(--muted)", opacity: 0.5 }}
           content={(p: TooltipArgs) => {
@@ -253,7 +254,7 @@ export function SessionsChart({ data }: { data: SessionsDatum[] }) {
         <CartesianGrid vertical={false} stroke={GRID} />
         <XAxis dataKey="label" reversed tick={TICK} tickLine={false} axisLine={false} minTickGap={8} />
         <YAxis yAxisId="n" orientation="right" allowDecimals={false} tick={TICK} tickLine={false} axisLine={false} width={28} tickFormatter={(v: number) => formatNumber(v)} />
-        <YAxis yAxisId="rate" orientation="left" domain={[0, 100]} tick={TICK} tickLine={false} axisLine={false} width={40} tickFormatter={(v: number) => `${formatNumber(v)}٪`} />
+        <YAxis yAxisId="rate" orientation="left" domain={[0, 100]} tick={{ ...TICK, fill: "var(--primary)" }} tickLine={false} axisLine={false} width={40} tickFormatter={(v: number) => `${formatNumber(v)}٪`} />
         <Tooltip
           cursor={{ fill: "var(--muted)", opacity: 0.5 }}
           content={(p: TooltipArgs) => {

@@ -2,6 +2,7 @@ import { formatDuration, formatNumber, toFaDigits } from "@/lib/format";
 import { HEAT_THRESHOLDS_HOURS, type Heatmap } from "@/lib/rules/stats";
 import { formatJalaliDay } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import { HeatmapScroller } from "./heatmap-scroller";
 
 const LEVEL_BG = ["bg-muted", "bg-cat-work/25", "bg-cat-work/50", "bg-cat-work/75", "bg-cat-work"] as const;
 const JALALI_MONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"];
@@ -15,15 +16,11 @@ function levelLabel(level: number) {
 }
 
 /** GitHub-style grid of WORK hours for one Jalali year. Weeks run right to left (RTL). */
-export function YearHeatmap({ heatmap }: { heatmap: Heatmap }) {
+export function YearHeatmap({ heatmap, today }: { heatmap: Heatmap; today: string }) {
   const monthAt = new Map(heatmap.months.map((m) => [m.week, m.month]));
   return (
     <div className="space-y-3">
-      <div
-        className="overflow-x-auto rounded-md pb-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        tabIndex={0}
-        aria-label="نقشهٔ حرارتی ساعت‌های کار؛ برای دیدن همهٔ هفته‌ها افقی پیمایش کنید"
-      >
+      <HeatmapScroller label="نقشهٔ حرارتی ساعت‌های کار؛ برای دیدن همهٔ هفته‌ها افقی پیمایش کنید">
         <div className="inline-flex gap-[3px]" role="img" aria-label={`ساعت‌های کار در هر روز سال ${toFaDigits(heatmap.year)}`}>
           <div className="me-1 grid grid-rows-[1rem_repeat(7,0.75rem)] gap-[3px] text-[10px] text-muted-foreground">
             <span />
@@ -49,7 +46,12 @@ export function YearHeatmap({ heatmap }: { heatmap: Heatmap }) {
                         ? formatJalaliDay(cell.day, "EEEE d MMMM")
                         : `${formatJalaliDay(cell.day, "EEEE d MMMM")}: ${cell.minutes > 0 ? formatDuration(cell.minutes) : "بدون کار"}`
                     }
-                    className={cn("size-3 rounded-[3px]", cell.future ? "bg-muted/40" : LEVEL_BG[cell.level])}
+                    data-today={cell.day === today ? "" : undefined}
+                    className={cn(
+                      "size-3 rounded-[3px]",
+                      cell.future ? "bg-muted/40" : LEVEL_BG[cell.level],
+                      cell.day === today && "ring-1 ring-foreground/70",
+                    )}
                   />
                 ) : (
                   <span key={`pad-${d}`} className="size-3" />
@@ -58,7 +60,7 @@ export function YearHeatmap({ heatmap }: { heatmap: Heatmap }) {
             </div>
           ))}
         </div>
-      </div>
+      </HeatmapScroller>
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
         <p>
           {formatNumber(heatmap.activeDays)} روز کار · مجموع {formatNumber(heatmap.totalMinutes / 60, 1)} ساعت

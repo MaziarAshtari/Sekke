@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
+import { ChevronLeft, ChevronRight, Coins, History, ShieldCheck } from "lucide-react";
+import { EmptyState } from "@/components/empty-state";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,8 +50,9 @@ export default async function HistoryPage({ searchParams }: PageProps<"/history"
           <Link
             key={t.key}
             href={href({ tab: t.key === "audit" ? undefined : t.key })}
+            aria-current={tab === t.key ? "page" : undefined}
             className={cn(
-              "rounded-lg px-4 py-1.5 text-sm font-medium transition-colors",
+              "rounded-lg px-4 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               tab === t.key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -89,7 +91,7 @@ async function AuditList({ page, entity }: { page: number; entity?: string }) {
       <Card>
         <CardContent className="p-0">
           {rows.length === 0 ? (
-            <p className="py-12 text-center text-sm text-muted-foreground">رویدادی یافت نشد.</p>
+            <EmptyState icon={History} title="رویدادی یافت نشد." description={entity ? "فیلتر «همه» را امتحان کنید." : undefined} />
           ) : (
             <ul className="divide-y divide-border">
               {foldLeisureAudits(rows).map((item) => {
@@ -171,7 +173,7 @@ async function LedgerList({ page }: { page: number }) {
       <Card>
         <CardContent className="p-0">
           {groups.length === 0 ? (
-            <p className="py-12 text-center text-sm text-muted-foreground">دفتر سکه هنوز خالی است.</p>
+            <EmptyState icon={Coins} title="دفتر سکه هنوز خالی است." description="با اولین جلسهٔ تمرکز کامل، سکه‌ها اینجا ثبت می‌شوند." />
           ) : (
             <LedgerGroupList groups={groups} />
           )}

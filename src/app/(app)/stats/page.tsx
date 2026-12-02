@@ -313,7 +313,7 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
           </div>
         </CardHeader>
         <CardContent>
-          <YearHeatmap heatmap={heatmap} />
+          <YearHeatmap heatmap={heatmap} today={today} />
         </CardContent>
       </Card>
     </div>
