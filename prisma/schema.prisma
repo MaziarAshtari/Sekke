@@ -1,0 +1,300 @@
+// Sekke data model.
+// Conventions:
+// - Money amounts are stored as Decimal(16,2) in the configured currency.
+// - Coin amounts are stored as Decimal(12,2).
+// - "day" columns hold the Asia/Tehran calendar date (Gregorian) as a DATE.
+// - ledger_entry, audit_log and settings_version are append-only (enforced by DB triggers).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+
+model AppUser {
+  id           Int      @id @default(1)
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("app_user")
+}
+
+model Session {
+  // SHA-256 hash of the session token; the raw token only lives in the cookie.
+  id         String   @id
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  ip         String?
+  userAgent  String?  @map("user_agent")
+
+  @@index([expiresAt])
+  @@map("session")
+}
+
+model LoginAttempt {
+  id        BigInt   @id @default(autoincrement())
+  ip        String
+  success   Boolean
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([ip, createdAt])
+  @@index([createdAt])
+  @@map("login_attempt")
+}
+
+// ---------------------------------------------------------------------------
+// Settings (versioned, append-only). The effective version for a day is the
+// newest row (by created_at) whose effective_from <= that day.
+// ---------------------------------------------------------------------------
+
+model SettingsVersion {
+  id            BigInt   @id @default(autoincrement())
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  values        Json
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([effectiveFrom, createdAt])
+  @@map("settings_version")
+}
+
+// ---------------------------------------------------------------------------
+// Coin ledger (append-only). Balance = SUM(delta).
+// ---------------------------------------------------------------------------
+
+enum LedgerReason {
+  SESSION
+  NO_SOCIAL_MEDIA
+  TASK_COMPLETED
+  SLEEP_WAKE
+  SLEEP_BED
+  FULL_DAY_LOGGED
+  LEISURE
+  MONEY
+  FUN_PURCHASE
+  RECONCILIATION
+  CORRECTION
+}
+
+model LedgerEntry {
+  id         BigInt       @id @default(autoincrement())
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  // Tehran calendar day this entry is attributed to.
+  day        DateTime     @db.Date
+  delta      Decimal      @db.Decimal(12, 2)
+  reason     LedgerReason
+  note       String?
+  sourceType String?      @map("source_type")
+  sourceId   String?      @map("source_id")
+  // Guards against awarding the same reward twice (e.g. "session:<id>").
+  dedupeKey  String?      @unique @map("dedupe_key")
+  // Set on correction rows: the entry being corrected.
+  correctsId BigInt?      @map("corrects_id")
+
+  @@index([day])
+  @@index([sourceType, sourceId])
+  @@map("ledger_entry")
+}
+
+// ---------------------------------------------------------------------------
+// Audit log (append-only).
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  at         DateTime @default(now()) @db.Timestamptz(3)
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  before     Json?
+  after      Json?
+  meta       Json?
+
+  @@index([at])
+  @@index([entityType, entityId])
+  @@map("audit_log")
+}
+
+// ---------------------------------------------------------------------------
+// Time tracking
+// ---------------------------------------------------------------------------
+
+enum TimeCategory {
+  WORK
+  BREAK
+  WASTE
+  SLEEP
+  LEISURE
+}
+
+enum EntrySource {
+  TIMER
+  MANUAL
+  AUTO
+}
+
+model TimeEntry {
+  id             String       @id @default(uuid()) @db.Uuid
+  category       TimeCategory
+  source         EntrySource
+  startedAt      DateTime     @map("started_at") @db.Timestamptz(3)
+  // NULL while the timer is running. At most one running entry (partial unique index).
+  endedAt        DateTime?    @map("ended_at") @db.Timestamptz(3)
+  plannedMinutes Int?         @map("planned_minutes")
+  taskId         String?      @map("task_id") @db.Uuid
+  task           Task?        @relation(fields: [taskId], references: [id])
+  summary        String?
+  noSocialMedia  Boolean?     @map("no_social_media")
+  // For AUTO entries derived from another entry (e.g. WASTE after a long BREAK).
+  parentId       String?      @map("parent_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt      DateTime?    @map("deleted_at") @db.Timestamptz(3)
+
+  @@index([startedAt])
+  @@index([taskId])
+  @@map("time_entry")
+}
+
+// ---------------------------------------------------------------------------
+// Todo tasks
+// ---------------------------------------------------------------------------
+
+enum TaskStatus {
+  OPEN
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+model Task {
+  id               String      @id @default(uuid()) @db.Uuid
+  title            String
+  notes            String?
+  // Estimate is immutable after creation (enforced in the service layer).
+  estimateMinutes  Int         @map("estimate_minutes")
+  status           TaskStatus  @default(OPEN)
+  completedAt      DateTime?   @map("completed_at") @db.Timestamptz(3)
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt        DateTime?   @map("deleted_at") @db.Timestamptz(3)
+  timeEntries      TimeEntry[]
+
+  @@index([status])
+  @@map("task")
+}
+
+// ---------------------------------------------------------------------------
+// Money
+// ---------------------------------------------------------------------------
+
+model Income {
+  id               String    @id @default(uuid()) @db.Uuid
+  date             DateTime  @db.Date
+  amount           Decimal   @db.Decimal(16, 2)
+  source           String
+  // Split at creation time using the ratio effective on that day.
+  investmentAmount Decimal   @map("investment_amount") @db.Decimal(16, 2)
+  spendingAmount   Decimal   @map("spending_amount") @db.Decimal(16, 2)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  @@index([date])
+  @@map("income")
+}
+
+enum ExpenseKind {
+  ESSENTIAL
+  FUN
+  INVESTMENT
+}
+
+enum ExpenseOrigin {
+  MANUAL
+  RECONCILIATION
+}
+
+model Expense {
+  id                String           @id @default(uuid()) @db.Uuid
+  kind              ExpenseKind
+  origin            ExpenseOrigin    @default(MANUAL)
+  date              DateTime         @db.Date
+  amount            Decimal          @db.Decimal(16, 2)
+  // FUN only: the part of the amount that would have been spent anyway.
+  baseline          Decimal?         @db.Decimal(16, 2)
+  description       String
+  // FUN only: coins charged, frozen at creation time.
+  coinCost          Decimal?         @map("coin_cost") @db.Decimal(12, 2)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt         DateTime?        @map("deleted_at") @db.Timestamptz(3)
+  bankTransactions  BankTransaction[]
+
+  @@index([date])
+  @@index([kind])
+  @@map("expense")
+}
+
+// ---------------------------------------------------------------------------
+// Bank reconciliation
+// ---------------------------------------------------------------------------
+
+model BankColumnMapping {
+  // Singleton keyed by bank name, e.g. "blu".
+  bank      String   @id
+  mapping   Json
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("bank_column_mapping")
+}
+
+enum BankImportStatus {
+  PENDING
+  COMPLETED
+}
+
+model BankImport {
+  id           String            @id @default(uuid()) @db.Uuid
+  fileName     String            @map("file_name")
+  status       BankImportStatus  @default(PENDING)
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt  DateTime?         @map("completed_at") @db.Timestamptz(3)
+  transactions BankTransaction[]
+
+  @@map("bank_import")
+}
+
+enum BankDirection {
+  DEBIT
+  CREDIT
+}
+
+model BankTransaction {
+  id          String        @id @default(uuid()) @db.Uuid
+  importId    String        @map("import_id") @db.Uuid
+  import      BankImport    @relation(fields: [importId], references: [id])
+  date        DateTime      @db.Date
+  amount      Decimal       @db.Decimal(16, 2)
+  direction   BankDirection
+  description String?
+  // Stable fingerprint to skip rows already imported from an overlapping statement.
+  fingerprint String        @unique
+  expenseId   String?       @map("expense_id") @db.Uuid
+  expense     Expense?      @relation(fields: [expenseId], references: [id])
+  // Set when the user categorized an unmatched withdrawal.
+  category    ExpenseKind?
+  resolvedAt  DateTime?     @map("resolved_at") @db.Timestamptz(3)
+
+  @@index([importId])
+  @@index([date])
+  @@map("bank_transaction")
+}
