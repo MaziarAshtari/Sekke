@@ -3,22 +3,27 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Gamepad2, Hourglass, Moon, Play, Sun } from "lucide-react";
+import { Hourglass, Moon, Play, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatCoins, formatNumber } from "@/lib/format";
 import { requestNotifications, unlockAudio } from "@/lib/client/alerts";
 import { sleepAction, startFocusAction, wakeAction } from "@/app/(app)/timer-actions";
 import type { ActiveTimerDTO } from "@/server/day";
+import { LeisureButton } from "@/components/leisure/leisure";
 import { ManualEntryDialog } from "./manual-entry-dialog";
 
 export function QuickActions({
   active,
   manualWindowMinutes,
   manualRemainingMinutes,
+  balance,
+  leisureMinutesPerCoin,
 }: {
   active: ActiveTimerDTO | null;
   manualWindowMinutes: number;
   manualRemainingMinutes: number;
+  balance: number;
+  leisureMinutesPerCoin: number;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -93,10 +98,7 @@ export function QuickActions({
         <Sun className="size-6 text-coin" />
         بیدار شدم
       </Button>
-      <Button variant="outline" className="col-span-2 h-12 gap-2 text-sm" disabled>
-        <Gamepad2 className="size-5 text-cat-leisure" />
-        تفریح (مرحلهٔ ۳)
-      </Button>
+      <LeisureButton className="col-span-2" active={active} balance={balance} minutesPerCoin={leisureMinutesPerCoin} />
 
       <ManualEntryDialog
         open={manualOpen}

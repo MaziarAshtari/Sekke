@@ -5,7 +5,8 @@ import { dayKeyOf, isDayLocked, type DayKey } from "@/lib/time";
 import { MINUTE, splitBreak, uncoveredMinutes, type Interval } from "@/lib/rules/intervals";
 import { computeSessionCoins, computeSleepBonuses, qualifiesForFullDay, type SessionCoins } from "@/lib/rules/coins";
 import { minutesPerDay, validateManualEntry, type ManualError } from "@/lib/rules/manual";
-import { appendLedger } from "@/server/ledger";
+import { planLeisureCharges } from "@/lib/rules/leisure";
+import { appendLedger, getBalance } from "@/server/ledger";
 import { getSettings } from "@/server/settings";
 import { writeAudit } from "@/server/audit";
 
@@ -20,7 +21,8 @@ export type TimerErrorCode =
   | "day_locked"
   | "not_manual"
   | "not_found"
-  | "manual_invalid";
+  | "manual_invalid"
+  | "leisure_running";
 
 export class TimerError extends Error {
   constructor(
@@ -38,7 +40,7 @@ export type ManualCategory = (typeof MANUAL_CATEGORIES)[number];
 // Serializes all timer mutations so concurrent requests cannot interleave.
 const TIMER_LOCK_KEY = 724_501;
 
-async function inTimerTx<T>(fn: (tx: Tx, now: number) => Promise<T>): Promise<T> {
+export async function inTimerTx<T>(fn: (tx: Tx, now: number) => Promise<T>): Promise<T> {
   return getDb().$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${TIMER_LOCK_KEY})`;
     return fn(tx, Date.now());
@@ -73,6 +75,11 @@ async function closeRunning(tx: Tx, entry: TimeEntry, at: number) {
   if (entry.category === "WORK") throw new TimerError("session_needs_summary");
   const start = entry.startedAt.getTime();
   const end = Math.max(at, start);
+  if (entry.category === "LEISURE") {
+    await updateEntry(tx, entry, { endedAt: new Date(end) });
+    await settleLeisure(tx, entry, end, true);
+    return;
+  }
   if (entry.category !== "BREAK") {
     await updateEntry(tx, entry, { endedAt: new Date(end) });
     return;
@@ -288,6 +295,126 @@ export async function wakeUp(): Promise<WakeResult> {
       if (row) granted.push({ kind: b.kind, coins: b.coins });
     }
     return { bonuses: granted, sleptMinutes: (now - sleptAt) / MINUTE };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Leisure (spends coins)
+// ---------------------------------------------------------------------------
+
+/** Coins charged so far for one leisure timer (positive). */
+async function leisureCharged(db: DbOrTx, entryId: string): Promise<number> {
+  const agg = await db.ledgerEntry.aggregate({
+    _sum: { delta: true },
+    where: { reason: "LEISURE", sourceType: "TimeEntry", sourceId: entryId },
+  });
+  return -Number(agg._sum.delta ?? 0);
+}
+
+/** Balance excluding one leisure timer's own charges (base for the live balance). */
+export async function leisureBaseBalance(entryId: string, db: DbOrTx = getDb()): Promise<number> {
+  const [balance, charged] = await Promise.all([getBalance(db), leisureCharged(db, entryId)]);
+  return balance + charged;
+}
+
+/**
+ * Deduct the coins due for a leisure timer up to `until`. The rate is the one in effect on
+ * the day the timer started. Each row's dedupe key carries the cumulative charge in cents,
+ * so settling twice for the same time can never charge twice.
+ */
+async function settleLeisure(tx: Tx, entry: Pick<TimeEntry, "id" | "startedAt">, until: number, final: boolean) {
+  const startedAt = entry.startedAt.getTime();
+  const settings = await getSettings(dayKeyOf(startedAt), tx);
+  const charges = planLeisureCharges({
+    startedAt,
+    until,
+    charged: await leisureCharged(tx, entry.id),
+    minutesPerCoin: settings.leisureMinutesPerCoin,
+    final,
+  });
+  for (const c of charges) {
+    await appendLedger(tx, {
+      day: c.day,
+      delta: -c.delta,
+      reason: "LEISURE",
+      sourceType: "TimeEntry",
+      sourceId: entry.id,
+      dedupeKey: `leisure:${entry.id}:${Math.round(c.cumulative * 100)}`,
+      note: `${formatMinutesNote(c.cumulative * settings.leisureMinutesPerCoin)} min of leisure so far`,
+    });
+  }
+  return charges;
+}
+
+function formatMinutesNote(minutes: number) {
+  return Math.round(minutes * 10) / 10;
+}
+
+export type LeisureStart = { entryId: string; balance: number; minutesPerCoin: number };
+
+/** Start the LEISURE timer. Any running break ends; a focus session or sleep must end first. */
+export async function startLeisure(): Promise<LeisureStart> {
+  return inTimerTx(async (tx, now) => {
+    const active = await getActiveEntry(tx);
+    if (active?.category === "WORK") throw new TimerError("session_needs_summary");
+    if (active?.category === "SLEEP") throw new TimerError("sleeping");
+    if (active?.category === "LEISURE") throw new TimerError("leisure_running");
+    if (active) {
+      const { task: _task, ...entry } = active;
+      void _task;
+      await closeRunning(tx, entry, now);
+    }
+    const settings = await getSettings(dayKeyOf(now), tx);
+    const entry = await createEntry(tx, { category: "LEISURE", source: "TIMER", startedAt: new Date(now) });
+    const balance = await getBalance(tx);
+    console.info(`[timer] Leisure ${entry.id} started with a balance of ${balance} coins`);
+    return { entryId: entry.id, balance, minutesPerCoin: settings.leisureMinutesPerCoin };
+  });
+}
+
+/**
+ * Charge the running leisure timer for the whole minutes elapsed so far. Called periodically
+ * by the server (see instrumentation.ts) and on page loads; cheap when no leisure is running.
+ */
+export async function settleActiveLeisure(): Promise<number> {
+  const running = await getDb().timeEntry.findFirst({
+    where: { endedAt: null, deletedAt: null, category: "LEISURE" },
+    select: { id: true },
+  });
+  if (!running) return 0;
+  return inTimerTx(async (tx, now) => {
+    const active = await getActiveEntry(tx);
+    if (active?.category !== "LEISURE") return 0;
+    const charges = await settleLeisure(tx, active, now, false);
+    return charges.reduce((s, c) => s + c.delta, 0);
+  });
+}
+
+/** Last time the user confirmed a long leisure timer was intentional, if ever. */
+export async function lastLeisureConfirmation(entryId: string, db: DbOrTx = getDb()): Promise<number | null> {
+  const row = await db.auditLog.findFirst({
+    where: { action: "LEISURE_CONFIRMED", entityType: "TimeEntry", entityId: entryId },
+    orderBy: { id: "desc" },
+    select: { at: true },
+  });
+  return row?.at.getTime() ?? null;
+}
+
+/**
+ * "Yes, I'm still on leisure": recorded in the audit log, which also resets the next
+ * "still on leisure?" check. The timer is never stopped automatically and keeps charging.
+ */
+export async function confirmLeisure() {
+  return inTimerTx(async (tx, now) => {
+    const active = await getActiveEntry(tx);
+    if (active?.category !== "LEISURE") throw new TimerError("no_active_timer");
+    await writeAudit(tx, {
+      action: "LEISURE_CONFIRMED",
+      entityType: "TimeEntry",
+      entityId: active.id,
+      meta: { runningMinutes: Math.round((now - active.startedAt.getTime()) / MINUTE) },
+    });
+    return { confirmedAt: now };
   });
 }
 

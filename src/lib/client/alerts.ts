@@ -28,6 +28,8 @@ const CHIMES = {
   session: [880, 1108.73, 1318.51, 1760],
   // Falling pair: break is over.
   break: [987.77, 739.99, 587.33],
+  // Repeated low warning tones: coin balance reached zero.
+  debt: [523.25, 392, 523.25, 392, 261.63],
 } as const;
 
 export function playChime(kind: keyof typeof CHIMES) {
@@ -37,7 +39,7 @@ export function playChime(kind: keyof typeof CHIMES) {
     const t = ac.currentTime + i * 0.18;
     const osc = ac.createOscillator();
     const gain = ac.createGain();
-    osc.type = "sine";
+    osc.type = kind === "debt" ? "triangle" : "sine";
     osc.frequency.value = freq;
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.exponentialRampToValueAtTime(0.22, t + 0.02);

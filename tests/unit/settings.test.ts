@@ -24,6 +24,7 @@ describe("settings defaults", () => {
       manualMaxMinutesPerDay: 60,
       dayLockHours: 24,
       leisureMinutesPerCoin: 2,
+      leisureConfirmAfterMinutes: 180,
       coinsPerPercent: 20,
       referenceMonths: 3,
       investmentRatio: 0.5,

@@ -8,15 +8,18 @@ import { formatJalaliDay } from "@/lib/time";
 import { resolveClockRange } from "@/lib/rules/manual";
 import {
   addManualEntry,
+  confirmLeisure,
   deleteManualEntry,
   finishFocus,
   goToSleep,
   MANUAL_CATEGORIES,
   startFocus,
+  startLeisure,
   stopTimer,
   TimerError,
   wakeUp,
   type FinishResult,
+  type LeisureStart,
   type SleepResult,
   type WakeResult,
 } from "@/server/timer";
@@ -45,6 +48,8 @@ function errorMessage(err: TimerError): string {
       return "فقط ثبت‌های دستی قابل حذف هستند.";
     case "not_found":
       return "ثبت پیدا نشد.";
+    case "leisure_running":
+      return "تایمر تفریح در جریان است.";
     case "manual_invalid": {
       const d = err.detail;
       if (!d) return "بازهٔ زمانی نامعتبر است.";
@@ -117,6 +122,14 @@ export async function sleepAction(): Promise<ActionResult<SleepResult>> {
 
 export async function wakeAction(): Promise<ActionResult<WakeResult>> {
   return run(() => wakeUp());
+}
+
+export async function startLeisureAction(): Promise<ActionResult<LeisureStart>> {
+  return run(() => startLeisure());
+}
+
+export async function confirmLeisureAction(): Promise<ActionResult<{ confirmedAt: number }>> {
+  return run(() => confirmLeisure());
 }
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "ساعت نامعتبر است.");

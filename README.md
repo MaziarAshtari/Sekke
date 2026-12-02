@@ -19,9 +19,9 @@ and fully logged days, and spend them on leisure time or on a slice of your spen
 The UI is Persian (RTL, Vazirmatn, Jalali calendar, Persian digits, Asia/Tehran time zone).
 Code, comments, logs and this README are in English.
 
-> **Status:** Milestones 1–2 of 5 — setup, Docker deployment, auth, database schema, coin ledger,
-> audit log, server-side timers, time entries, coin earning rules and dashboard. Tasks, leisure,
-> money and statistics follow in later milestones.
+> **Status:** Milestones 1–3 of 5 — setup, Docker deployment, auth, database schema, coin ledger,
+> audit log, server-side timers, time entries, coin earning rules, dashboard, todo tasks with
+> completion rewards, and leisure spending with coin debt. Money and statistics follow in later milestones.
 
 ## Stack
 
@@ -41,6 +41,9 @@ Code, comments, logs and this README are in English.
   new `settings_version` row that takes effect from the **next** Tehran day. Today's rewards are always
   computed with the rules that applied when the day started.
 - **One running timer.** A partial unique index guarantees at most one open time entry.
+- **Leisure is charged server-side**: a ticker started in `src/instrumentation.ts` writes LEISURE
+  ledger rows every 30 s while the timer runs, so the balance can go negative (coin debt).
+- **Task estimates and rewards are frozen at creation**; a trigger rejects any change to them.
 - **Days** are Asia/Tehran calendar days; weeks start on Saturday.
 
 ## Security

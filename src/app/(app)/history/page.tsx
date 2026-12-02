@@ -6,9 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
 import { getDb } from "@/lib/db";
-import { formatCoins, formatNumber, toFaDigits } from "@/lib/format";
-import { dbDateToDayKey, formatJalali, formatJalaliDay } from "@/lib/time";
+import { formatCoins, formatNumber } from "@/lib/format";
+import { formatJalali } from "@/lib/time";
 import { AUDIT_ACTION_LABELS, ENTITY_LABELS, LEDGER_REASON_LABELS } from "@/lib/labels";
+import { foldLeisureAudits } from "@/lib/rules/ledger-groups";
+import { LedgerGroupList } from "@/components/ledger-groups";
+import { listLedgerGroups } from "@/server/ledger";
 import { requireSession } from "@/server/auth/session";
 import { cn } from "@/lib/utils";
 
@@ -89,23 +92,47 @@ async function AuditList({ page, entity }: { page: number; entity?: string }) {
             <p className="py-12 text-center text-sm text-muted-foreground">رویدادی یافت نشد.</p>
           ) : (
             <ul className="divide-y divide-border">
-              {rows.map((r) => (
-                <li key={r.id.toString()} className="px-4 py-3 md:px-6">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <ActionBadge action={r.action} />
-                      <span className="font-medium">{ENTITY_LABELS[r.entityType] ?? r.entityType}</span>
-                      {r.entityId ? (
-                        <span className="font-mono text-xs text-muted-foreground" dir="ltr">
-                          #{r.entityId.slice(0, 8)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <time className="text-xs text-muted-foreground">{formatJalali(r.at, "d MMMM yyyy، HH:mm:ss")}</time>
-                  </div>
-                  <Changes before={r.before} after={r.after} meta={r.meta} />
-                </li>
-              ))}
+              {foldLeisureAudits(rows).map((item) => {
+                if (item.kind === "single") {
+                  const r = item.row;
+                  return (
+                    <li key={r.id.toString()} className="px-4 py-3 md:px-6">
+                      <AuditRow row={r} />
+                    </li>
+                  );
+                }
+                const first = item.rows[item.rows.length - 1];
+                const last = item.rows[0];
+                return (
+                  <li key={`leisure-${last.id.toString()}`} className="px-4 py-3 md:px-6">
+                    <details className="group">
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <ActionBadge action="CREATE" />
+                          <span className="font-medium">{ENTITY_LABELS.LedgerEntry}</span>
+                          <span className="text-sm text-muted-foreground">
+                            {LEDGER_REASON_LABELS.LEISURE} · {formatNumber(item.rows.length)} ثبت ·{" "}
+                            <span className="tabular font-semibold text-cat-waste" dir="ltr">
+                              −{formatCoins(Math.abs(item.total))}
+                            </span>
+                          </span>
+                          <span className="inline-block text-xs text-muted-foreground transition-transform group-open:rotate-90">‹</span>
+                        </div>
+                        <time className="text-xs text-muted-foreground">
+                          {formatJalali(first.at, "d MMMM yyyy، HH:mm")}–{formatJalali(last.at, "HH:mm")}
+                        </time>
+                      </summary>
+                      <ul className="mt-2 divide-y divide-border/60 rounded-lg bg-muted/40 px-3">
+                        {item.rows.map((r) => (
+                          <li key={r.id.toString()} className="py-2">
+                            <AuditRow row={r} />
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </CardContent>
@@ -115,44 +142,38 @@ async function AuditList({ page, entity }: { page: number; entity?: string }) {
   );
 }
 
+type AuditRowData = Awaited<ReturnType<ReturnType<typeof getDb>["auditLog"]["findFirstOrThrow"]>>;
+
+function AuditRow({ row: r }: { row: AuditRowData }) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <ActionBadge action={r.action} />
+          <span className="font-medium">{ENTITY_LABELS[r.entityType] ?? r.entityType}</span>
+          {r.entityId ? (
+            <span className="font-mono text-xs text-muted-foreground" dir="ltr">
+              #{r.entityId.slice(0, 8)}
+            </span>
+          ) : null}
+        </div>
+        <time className="text-xs text-muted-foreground">{formatJalali(r.at, "d MMMM yyyy، HH:mm:ss")}</time>
+      </div>
+      <Changes before={r.before} after={r.after} meta={r.meta} />
+    </>
+  );
+}
+
 async function LedgerList({ page }: { page: number }) {
-  const db = getDb();
-  const [rows, total] = await Promise.all([
-    db.ledgerEntry.findMany({ orderBy: { id: "desc" }, skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE }),
-    db.ledgerEntry.count(),
-  ]);
+  const { groups, total } = await listLedgerGroups(page, PAGE_SIZE);
   return (
     <div className="space-y-4">
       <Card>
         <CardContent className="p-0">
-          {rows.length === 0 ? (
+          {groups.length === 0 ? (
             <p className="py-12 text-center text-sm text-muted-foreground">دفتر سکه هنوز خالی است.</p>
           ) : (
-            <ul className="divide-y divide-border">
-              {rows.map((r) => {
-                const delta = Number(r.delta);
-                return (
-                  <li key={r.id.toString()} className="flex items-center justify-between gap-3 px-4 py-3 md:px-6">
-                    <div className="min-w-0">
-                      <p className="font-medium">
-                        {LEDGER_REASON_LABELS[r.reason]}
-                        {r.correctsId ? (
-                          <span className="ms-2 text-xs text-muted-foreground">اصلاح #{toFaDigits(r.correctsId.toString())}</span>
-                        ) : null}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {formatJalaliDay(dbDateToDayKey(r.day), "d MMMM yyyy")} · {formatJalali(r.createdAt, "HH:mm")}
-                        {r.note ? ` · ${r.note}` : ""}
-                      </p>
-                    </div>
-                    <span className={cn("tabular shrink-0 font-bold", delta >= 0 ? "text-cat-work" : "text-cat-waste")} dir="ltr">
-                      {delta >= 0 ? "+" : "−"}
-                      {formatCoins(Math.abs(delta))}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+            <LedgerGroupList groups={groups} />
           )}
         </CardContent>
       </Card>

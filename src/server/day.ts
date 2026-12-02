@@ -6,7 +6,8 @@ import { dayWindow, minutesPerDay } from "@/lib/rules/manual";
 import { buildTimeline, computeStreak, totalsByCategory, type Category } from "@/lib/rules/timeline";
 import { getSettings } from "@/server/settings";
 import { getDayTotals } from "@/server/ledger";
-import { getActiveEntry, plannedEndOf } from "@/server/timer";
+import { getActiveEntry, lastLeisureConfirmation, leisureBaseBalance, plannedEndOf } from "@/server/timer";
+import { leisureCheckAt } from "@/lib/rules/leisure";
 
 /**
  * The request's notion of "now". Pages are dynamic and render once per request, so reading
@@ -23,17 +24,33 @@ export type ActiveTimerDTO = {
   startedAt: number;
   plannedEnd: number | null;
   taskTitle: string | null;
+  /** Only for LEISURE: what the client needs to show the balance draining live. */
+  leisure: { baseBalance: number; minutesPerCoin: number; checkAt: number } | null;
 };
 
 export async function getActiveTimerDTO(): Promise<ActiveTimerDTO | null> {
   const e = await getActiveEntry();
   if (!e) return null;
+  let leisure: ActiveTimerDTO["leisure"] = null;
+  if (e.category === "LEISURE") {
+    const [baseBalance, settings, lastConfirmedAt] = await Promise.all([
+      leisureBaseBalance(e.id),
+      getSettings(dayKeyOf(e.startedAt)),
+      lastLeisureConfirmation(e.id),
+    ]);
+    leisure = {
+      baseBalance,
+      minutesPerCoin: settings.leisureMinutesPerCoin,
+      checkAt: leisureCheckAt({ startedAt: e.startedAt.getTime(), lastConfirmedAt, afterMinutes: settings.leisureConfirmAfterMinutes }),
+    };
+  }
   return {
     id: e.id,
     category: e.category,
     startedAt: e.startedAt.getTime(),
     plannedEnd: plannedEndOf(e),
     taskTitle: e.task?.title ?? null,
+    leisure,
   };
 }
 

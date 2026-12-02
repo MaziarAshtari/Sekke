@@ -5,6 +5,7 @@ import { ChevronLeft } from "lucide-react";
 import { MINUTE } from "@/lib/rules/intervals";
 import type { ActiveTimerDTO } from "@/server/day";
 import { CATEGORY_LABELS } from "@/lib/labels";
+import { leisureZeroAt } from "@/lib/rules/leisure";
 import { CATEGORY_COLORS, TimerRing } from "./timer-ring";
 import { formatClock, useServerNow } from "./use-clock";
 
@@ -53,6 +54,17 @@ export function ActiveTimerCard({
     } else {
       progress = (max - elapsed) / max;
       time = formatClock(max - elapsed);
+    }
+  } else if (active.category === "LEISURE" && active.leisure) {
+    const zeroAt = leisureZeroAt({ ...active.leisure, startedAt: active.startedAt });
+    if (zeroAt !== null && now < zeroAt) {
+      progress = (zeroAt - now) / (zeroAt - active.startedAt);
+      time = formatClock(zeroAt - now);
+      label = "تفریح · زمان باقی‌مانده";
+    } else {
+      color = "var(--destructive)";
+      label = "تفریح با بدهی سکه";
+      time = `+${formatClock(now - (zeroAt ?? active.startedAt))}`;
     }
   }
 

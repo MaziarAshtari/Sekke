@@ -95,3 +95,78 @@ implementation and presented for review in the milestone PR).
 - **Sounds are synthesized with the Web Audio API** (no audio files, CSP-friendly). Browser
   notifications currently require an open tab; background notifications come with the PWA service
   worker in M5. *(implementation, M2)*
+
+## Tasks (M3)
+
+- **Reward terms are frozen at creation.** `reward_coins` (= `coinsPerTaskHour` × estimated hours,
+  rounded to cents) and `min_work_ratio` (`taskMinWorkRatio`, default 0.5) are copied from the
+  settings in effect on the creation day, so a later settings change never alters an existing
+  task's reward. *(implementation, M3)*
+- **Estimates** are entered in hours and stored as whole minutes; allowed range 15 minutes to 200
+  hours. *(implementation, M3)*
+- **The estimate is locked at creation** (the owner's M3 brief; stricter than the spec's "or once
+  the first session is linked"). The edit dialog shows it read-only; a request that tries to
+  change it is refused and written to the audit log as `ESTIMATE_CHANGE_REJECTED` (committed
+  separately, so the record survives the refusal). A `task_guard` trigger also rejects any
+  `UPDATE` of `estimate_minutes`, `reward_coins` or `min_work_ratio`. *(owner + implementation, M3)*
+- **Linked work** is the total of WORK focus sessions linked to the task (each capped at its
+  planned length, as in M2), including short sessions that earned no coins. Manual entries
+  cannot be linked to tasks. *(implementation, M3)*
+- **Completion**: the reward is granted only if linked work ≥ `min_work_ratio` × estimate.
+  Otherwise the shortfall is shown and the user can keep working (starts a focus session on the
+  task) or complete without reward. A task cannot be completed or cancelled while one of its
+  sessions is running. *(owner + implementation, M3)*
+- **No double payment**: the ledger row uses dedupe key `task:<id>`; DONE and CANCELLED are final
+  (the trigger rejects leaving them) and the `rewarded` flag cannot be reset. Completion runs under
+  the timer advisory lock with the task row locked. *(implementation, M3)*
+- **Cancelled tasks earn nothing** and cannot be reopened or picked for new sessions. *(owner, M3)*
+- **Statuses shown are open / done / cancelled.** The `IN_PROGRESS` enum value from M1 is unused
+  (progress is derived from linked work) and treated as open. Only the title and description can
+  be edited, and only while open; tasks cannot be deleted in M3. *(implementation, M3)*
+- **Dashboard "top open tasks"**: up to 5 open tasks, closest to their reward (highest work /
+  estimate) first, then newest. *(implementation, M3)*
+
+## Leisure (M3)
+
+- **Rate**: `leisureMinutesPerCoin` (default 2, i.e. 1 coin = 2 minutes), taken from the settings
+  in effect on the day the leisure timer started. *(spec + implementation, M3)*
+- **One active timer**: starting leisure ends a running break (with the usual break → waste
+  split); it is refused during a focus session (summary first) or sleep. Starting a focus
+  session, going to sleep or pressing stop ends leisure. *(owner + implementation, M3)*
+- **Server-side deduction**: a ticker started from `src/instrumentation.ts` settles the running
+  leisure timer every 30 seconds, charging whole elapsed minutes; stopping charges the exact
+  remainder. Each ledger row carries the cumulative charge in its dedupe key
+  (`leisure:<entry>:<cents>`) and cumulative amounts are rounded once, so repeated settlement
+  never double-charges and rounding never drifts. A charge never spans a Tehran midnight: time is
+  attributed to the day it was spent. After downtime, the next settlement catches up.
+  *(owner + implementation, M3)*
+- **Live balance in the UI** is computed from the balance excluding the running timer's own
+  charges, so it drains smoothly between settlements and matches the ledger after each one.
+  *(implementation, M3)*
+- **Zero balance**: when the live balance crosses zero, a modal alert (stop / continue with debt)
+  appears with a warning sound and a browser notification, once per leisure timer. If the
+  crossing happened while the app was closed, the dialog still appears on return, without sound.
+  Continuing makes the balance negative; the debt is shown in red on the dashboard and the timer.
+  *(owner + implementation, M3)*
+- **Starting leisure with no coins** (balance ≤ 0) needs an explicit confirmation and accrues debt
+  immediately; no zero-crossing alert is shown for that timer. *(implementation, M3)*
+- **Dashboard "Start leisure"** shows the whole leisure minutes the current balance buys.
+  *(owner + implementation, M3)*
+- **Approved at M3 review**: reward terms frozen at creation, no completing/cancelling while a
+  linked session runs, and the confirmation before starting leisure with no coins. *(owner, M3)*
+- **Leisure charges are grouped for display only.** The ledger keeps one row per 30-second
+  settlement. The coin-ledger tab of the history page and the dashboard's "today's coins" card
+  show one row per leisure session (total minutes and total coins) that expands to the individual
+  rows; pagination counts these display rows. The dashboard card covers the current Tehran day,
+  so a session crossing midnight shows only that day's minutes and coins. The audit-event tab
+  stays strictly chronological and folds only *consecutive* charge events of the same session, so
+  a session can appear in several pieces there when other events happen in between.
+  *(owner + implementation, M3)*
+- **Forgotten leisure timer**: once a LEISURE timer has run `leisureConfirmAfterMinutes` (default
+  180, editable in settings), the app asks "still on leisure?" with a browser notification and
+  sound, plus a dialog (stop / yes, continue). The timer is never stopped automatically and keeps
+  charging. Confirming is written to the audit log as `LEISURE_CONFIRMED` and the question comes
+  back after another `leisureConfirmAfterMinutes`. Closing the dialog without answering brings it
+  back on the next page load; the notification and sound fire once per check (no sound if the
+  check fell due more than 5 minutes before the app was opened). Like the other alerts, it needs
+  an open tab until the M5 service worker. *(owner + implementation, M3)*
