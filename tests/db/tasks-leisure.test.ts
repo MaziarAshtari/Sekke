@@ -253,4 +253,54 @@ describe.skipIf(!url)("tasks and leisure", () => {
     expect(await leisureRows(entryId)).toEqual([-2]);
     expect((await timer.getActiveEntry())?.category).toBe("SLEEP");
   });
+
+  it("shows one display row per leisure session while keeping every ledger row", async () => {
+    await setBalance(100);
+    setNow(at("14:00"));
+    const { entryId } = await timer.startLeisure();
+    for (let m = 1; m <= 4; m++) {
+      setNow(at("14:00", m));
+      await timer.settleActiveLeisure();
+    }
+    setNow(at("14:05") + 30_000);
+    await timer.stopTimer();
+    expect(await leisureRows(entryId)).toEqual([-0.5, -0.5, -0.5, -0.5, -0.75]);
+
+    const { groups, total } = await ledger.listLedgerGroups(1, 30);
+    const mine = groups.filter((g) => g.kind === "leisure" && g.entryId === entryId);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ total: -2.75, minutes: 5.5, running: false });
+    expect(mine[0].kind === "leisure" && mine[0].rows).toHaveLength(5);
+    // Pagination counts display rows, not ledger rows.
+    const rawCount = await db.ledgerEntry.count();
+    const leisureSessions = await db.ledgerEntry.groupBy({ by: ["sourceId"], where: { reason: "LEISURE", sourceType: "TimeEntry" } });
+    const leisureRowCount = await db.ledgerEntry.count({ where: { reason: "LEISURE", sourceType: "TimeEntry" } });
+    expect(total).toBe(rawCount - leisureRowCount + leisureSessions.length);
+
+    const today = await ledger.listDayLedgerGroups(day, at("15:00"));
+    expect(today.filter((g) => g.kind === "leisure" && g.entryId === entryId)).toHaveLength(1);
+  });
+
+  it("asks 'still on leisure?' after the configured time and records confirmations", async () => {
+    const dayService = await import("@/server/day");
+    await setBalance(500);
+    setNow(at("10:00"));
+    const { entryId } = await timer.startLeisure();
+    expect((await dayService.getActiveTimerDTO())?.leisure?.checkAt).toBe(at("13:00"));
+
+    setNow(at("13:10"));
+    await timer.confirmLeisure();
+    const confirmations = await db.auditLog.findMany({ where: { action: "LEISURE_CONFIRMED", entityId: entryId } });
+    expect(confirmations).toHaveLength(1);
+    expect((await dayService.getActiveTimerDTO())?.leisure?.checkAt).toBe(at("16:10"));
+
+    // Never auto-stopped: it is still running and charging after the check.
+    setNow(at("17:00"));
+    await timer.settleActiveLeisure();
+    expect((await timer.getActiveEntry())?.id).toBe(entryId);
+    expect(await ledger.getBalance()).toBe(500 - 210);
+
+    await timer.stopTimer();
+    await expect(timer.confirmLeisure()).rejects.toMatchObject({ code: "no_active_timer" });
+  });
 });

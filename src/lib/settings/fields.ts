@@ -72,6 +72,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     title: "خرج سکه",
     fields: [
       { key: "leisureMinutesPerCoin", label: "دقیقهٔ تفریح به ازای هر سکه", kind: "number", unit: "دقیقه", step: 0.5 },
+      {
+        key: "leisureConfirmAfterMinutes",
+        label: "پرسش «هنوز در تفریحید؟» پس از",
+        kind: "int",
+        unit: "دقیقه",
+        hint: "تایمر متوقف نمی‌شود و همچنان سکه کم می‌کند.",
+      },
       { key: "coinsPerPercent", label: "سکه به ازای ۱٪ مبلغ مرجع", kind: "number", unit: "سکه", step: 1 },
       { key: "referenceMonths", label: "ماه‌های مبنای مبلغ مرجع", kind: "int", unit: "ماه" },
     ],

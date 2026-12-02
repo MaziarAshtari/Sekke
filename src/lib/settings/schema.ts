@@ -48,6 +48,8 @@ export const settingsSchema = z.object({
 
   // Spending
   leisureMinutesPerCoin: z.number().positive().default(2),
+  // A leisure timer running this long asks "still on leisure?" (it keeps charging).
+  leisureConfirmAfterMinutes: posInt.default(180),
   coinsPerPercent: z.number().positive().default(20),
   referenceMonths: posInt.default(3),
 

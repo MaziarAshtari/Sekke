@@ -11,7 +11,8 @@ export type AuditAction =
   | "LOGOUT"
   | "PASSWORD_CHANGE"
   | "SETTINGS_SCHEDULED"
-  | "ESTIMATE_CHANGE_REJECTED";
+  | "ESTIMATE_CHANGE_REJECTED"
+  | "LEISURE_CONFIRMED";
 
 export type AuditInput = {
   action: AuditAction;

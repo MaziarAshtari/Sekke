@@ -3,14 +3,15 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertTriangle, Square } from "lucide-react";
+import { AlertTriangle, Hourglass, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MINUTE } from "@/lib/rules/intervals";
 import { leisureZeroAt, liveLeisureBalance } from "@/lib/rules/leisure";
 import { alertOnce, notify, playChime } from "@/lib/client/alerts";
-import { formatCoins } from "@/lib/format";
-import { stopTimerAction } from "@/app/(app)/timer-actions";
+import { formatCoins, formatDuration } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { confirmLeisureAction, stopTimerAction } from "@/app/(app)/timer-actions";
 import type { ActiveTimerDTO } from "@/server/day";
 import { formatClock, useServerNow } from "./use-clock";
 
@@ -34,6 +35,7 @@ export function TimerWatcher({
   const pathname = usePathname();
   const router = useRouter();
   const [debtAlertFor, setDebtAlertFor] = useState<string | null>(null);
+  const [dismissedCheck, setDismissedCheck] = useState<string | null>(null);
 
   const activeId = active?.id ?? null;
   const event = useMemo(() => {
@@ -97,7 +99,80 @@ export function TimerWatcher({
 
   const open = debtAlertFor !== null && debtAlertFor === activeId && active?.category === "LEISURE";
   const balance = active?.leisure ? liveLeisureBalance({ ...active.leisure, startedAt: active.startedAt, now }) : 0;
-  return <DebtDialog open={open} balance={balance} onClose={() => setDebtAlertFor(null)} />;
+
+  // Forgotten-timer check: due at `checkAt`; the dialog shows on every page load until answered.
+  const checkAt = active?.category === "LEISURE" ? (active.leisure?.checkAt ?? null) : null;
+  const checkKey = activeId && checkAt !== null ? `${activeId}:leisure-check:${checkAt}` : null;
+  const checkDue = checkKey !== null && now >= checkAt!;
+  useEffect(() => {
+    if (!checkDue || !checkKey || !alertOnce(checkKey)) return;
+    const hours = formatDuration((now - active!.startedAt) / MINUTE);
+    notify("هنوز در تفریح هستید؟", `تایمر تفریح ${hours} است که روشن است و همچنان سکه کم می‌کند.`, `leisure-check-${activeId}`);
+    if (now - checkAt! <= STALE_MS) playChime("debt");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per due check
+  }, [checkDue, checkKey]);
+  const checkOpen = checkDue && dismissedCheck !== checkKey;
+
+  return (
+    <>
+      <StillOnLeisureDialog
+        open={checkOpen}
+        runningMinutes={active ? (now - active.startedAt) / MINUTE : 0}
+        balance={balance}
+        onClose={() => setDismissedCheck(checkKey)}
+      />
+      <DebtDialog open={open && !checkOpen} balance={balance} onClose={() => setDebtAlertFor(null)} />
+    </>
+  );
+}
+
+function StillOnLeisureDialog({
+  open,
+  runningMinutes,
+  balance,
+  onClose,
+}: {
+  open: boolean;
+  runningMinutes: number;
+  balance: number;
+  onClose: () => void;
+}) {
+  const [pending, startTransition] = useTransition();
+  function act(fn: () => Promise<{ ok: boolean; error?: string }>, success: string) {
+    startTransition(async () => {
+      const res = await fn();
+      if (!res.ok) toast.error(res.error);
+      else toast.success(success);
+      onClose();
+    });
+  }
+  return (
+    <Dialog open={open} onOpenChange={(o) => (o ? null : onClose())}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Hourglass className="size-5 text-cat-leisure" />
+            هنوز در تفریح هستید؟
+          </DialogTitle>
+          <DialogDescription>
+            تایمر تفریح {formatDuration(runningMinutes)} است که روشن است و تا وقتی متوقفش نکنید سکه کم می‌کند.
+            <span className={cn("mt-2 block font-bold", balance < 0 ? "text-destructive" : "text-foreground")}>
+              موجودی: {balance < 0 ? `${formatCoins(-balance)} سکه بدهی` : `${formatCoins(balance)} سکه`}
+            </span>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="gap-2">
+          <Button onClick={() => act(stopTimerAction, "تفریح تمام شد.")} disabled={pending}>
+            <Square className="size-4" />
+            پایان تفریح
+          </Button>
+          <Button variant="outline" onClick={() => act(confirmLeisureAction, "تفریح ادامه دارد.")} disabled={pending}>
+            بله، هنوز در تفریحم
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function DebtDialog({ open, balance, onClose }: { open: boolean; balance: number; onClose: () => void }) {

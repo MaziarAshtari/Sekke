@@ -390,6 +390,34 @@ export async function settleActiveLeisure(): Promise<number> {
   });
 }
 
+/** Last time the user confirmed a long leisure timer was intentional, if ever. */
+export async function lastLeisureConfirmation(entryId: string, db: DbOrTx = getDb()): Promise<number | null> {
+  const row = await db.auditLog.findFirst({
+    where: { action: "LEISURE_CONFIRMED", entityType: "TimeEntry", entityId: entryId },
+    orderBy: { id: "desc" },
+    select: { at: true },
+  });
+  return row?.at.getTime() ?? null;
+}
+
+/**
+ * "Yes, I'm still on leisure": recorded in the audit log, which also resets the next
+ * "still on leisure?" check. The timer is never stopped automatically and keeps charging.
+ */
+export async function confirmLeisure() {
+  return inTimerTx(async (tx, now) => {
+    const active = await getActiveEntry(tx);
+    if (active?.category !== "LEISURE") throw new TimerError("no_active_timer");
+    await writeAudit(tx, {
+      action: "LEISURE_CONFIRMED",
+      entityType: "TimeEntry",
+      entityId: active.id,
+      meta: { runningMinutes: Math.round((now - active.startedAt.getTime()) / MINUTE) },
+    });
+    return { confirmedAt: now };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Manual entries
 // ---------------------------------------------------------------------------

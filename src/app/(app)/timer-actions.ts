@@ -8,6 +8,7 @@ import { formatJalaliDay } from "@/lib/time";
 import { resolveClockRange } from "@/lib/rules/manual";
 import {
   addManualEntry,
+  confirmLeisure,
   deleteManualEntry,
   finishFocus,
   goToSleep,
@@ -125,6 +126,10 @@ export async function wakeAction(): Promise<ActionResult<WakeResult>> {
 
 export async function startLeisureAction(): Promise<ActionResult<LeisureStart>> {
   return run(() => startLeisure());
+}
+
+export async function confirmLeisureAction(): Promise<ActionResult<{ confirmedAt: number }>> {
+  return run(() => confirmLeisure());
 }
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "ساعت نامعتبر است.");

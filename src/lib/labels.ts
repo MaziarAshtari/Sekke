@@ -33,6 +33,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   PASSWORD_CHANGE: "تغییر رمز",
   SETTINGS_SCHEDULED: "تغییر تنظیمات",
   ESTIMATE_CHANGE_REJECTED: "تلاش ردشده برای تغییر تخمین",
+  LEISURE_CONFIRMED: "تأیید ادامهٔ تفریح",
 };
 
 export const TASK_STATUS_LABELS = {

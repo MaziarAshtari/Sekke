@@ -152,3 +152,21 @@ implementation and presented for review in the milestone PR).
   immediately; no zero-crossing alert is shown for that timer. *(implementation, M3)*
 - **Dashboard "Start leisure"** shows the whole leisure minutes the current balance buys.
   *(owner + implementation, M3)*
+- **Approved at M3 review**: reward terms frozen at creation, no completing/cancelling while a
+  linked session runs, and the confirmation before starting leisure with no coins. *(owner, M3)*
+- **Leisure charges are grouped for display only.** The ledger keeps one row per 30-second
+  settlement. The coin-ledger tab of the history page and the dashboard's "today's coins" card
+  show one row per leisure session (total minutes and total coins) that expands to the individual
+  rows; pagination counts these display rows. The dashboard card covers the current Tehran day,
+  so a session crossing midnight shows only that day's minutes and coins. The audit-event tab
+  stays strictly chronological and folds only *consecutive* charge events of the same session, so
+  a session can appear in several pieces there when other events happen in between.
+  *(owner + implementation, M3)*
+- **Forgotten leisure timer**: once a LEISURE timer has run `leisureConfirmAfterMinutes` (default
+  180, editable in settings), the app asks "still on leisure?" with a browser notification and
+  sound, plus a dialog (stop / yes, continue). The timer is never stopped automatically and keeps
+  charging. Confirming is written to the audit log as `LEISURE_CONFIRMED` and the question comes
+  back after another `leisureConfirmAfterMinutes`. Closing the dialog without answering brings it
+  back on the next page load; the notification and sound fire once per check (no sound if the
+  check fell due more than 5 minutes before the app was opened). Like the other alerts, it needs
+  an open tab until the M5 service worker. *(owner + implementation, M3)*

@@ -66,3 +66,11 @@ export function planLeisureCharges(input: {
   }
   return out;
 }
+
+/**
+ * When to ask "still on leisure?": `afterMinutes` after the start, or after the last
+ * confirmation. The timer is never stopped automatically.
+ */
+export function leisureCheckAt(input: { startedAt: number; lastConfirmedAt: number | null; afterMinutes: number }): number {
+  return (input.lastConfirmedAt ?? input.startedAt) + input.afterMinutes * MINUTE;
+}
