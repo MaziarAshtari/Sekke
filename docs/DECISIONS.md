@@ -18,6 +18,16 @@ implementation and presented for review in the milestone PR).
   CI failures on GitHub are expected and can be ignored. *(owner, M2)*
 - **One PR per milestone; stop after each for review.** PRs are never merged by the agent. *(owner, M1)*
 - **Future milestones must read SPEC.md and this file first and append any new decisions here.** *(owner, M2)*
+- **Agents run only light checks locally; heavy checks run on the Ubuntu server via
+  `scripts/remote-check.sh` (supersedes the M2 "all checks run locally" entry).** Because the
+  development laptop is slow, agents now run only `npm run lint`, `npm run typecheck`, and unit
+  tests (`npm test` without `TEST_DATABASE_URL`) locally — no Docker and no production build.
+  Heavy checks (`npm ci`, lint, typecheck, full unit + DB tests against a throwaway `postgres:17`
+  container on a dedicated Docker network, `npm run build`, default and behind-proxy compose config
+  + port checks, and `docker build` of `builder` and `runner` targets) are run by the owner on the
+  Ubuntu server with `./scripts/remote-check.sh <branch>` (cloned in `/root/dev/sekke-ci`, never
+  touching `/opt/sekke` or production `sekke-*` resources, with full logs in
+  `/root/dev/sekke-ci-logs/`), and the output is pasted back to the agent. *(owner, remote-check)*
 
 ## Time tracking
 

@@ -8,8 +8,24 @@ Before starting any work, read:
 - [docs/DECISIONS.md](docs/DECISIONS.md) — every clarification and decision made since; it overrides the spec where they differ.
 
 Every future milestone must read both files first and append any new decisions to `docs/DECISIONS.md`
-in the same pull request. GitHub Actions is unavailable, so run lint, typecheck, all tests, the
-production build and the Docker checks locally and report the results in the PR (details in DECISIONS.md).
+in the same pull request.
+
+### AI agent workflow
+
+GitHub Actions is unavailable, and the development laptop is slow, so verification is split between
+the laptop and the Ubuntu server:
+
+- **What AI agents run locally**: only `npm run lint`, `npm run typecheck`, and unit tests
+  (`npm test` without `TEST_DATABASE_URL`, so DB tests are skipped). Do **not** run Docker commands
+  or `npm run build` locally.
+- **What the user runs on the Ubuntu server**: heavy checks are run via
+  `./scripts/remote-check.sh <branch>`, which clones/fetches into `/root/dev/sekke-ci` (never
+  touching `/opt/sekke`) and runs everything inside Docker — `npm ci`, lint, typecheck, full unit
+  and DB tests against a throwaway `postgres:17` container, `npm run build`, standalone and
+  behind-proxy compose config + port checks, and `docker build` for `builder` and `runner` targets
+  — then cleans up and saves full logs to `/root/dev/sekke-ci-logs/`.
+- **Feedback loop**: the user pastes the `remote-check.sh` output back to the agent, and those
+  results are reported in the PR (details in `docs/DECISIONS.md`).
 
 ---
 
@@ -428,6 +444,6 @@ public/sw.js         service worker (offline page, push display)
 public/icons/        PWA icons (rendered by scripts/make-icons.mjs)
 docker/              backup script
 deploy/nginx/        example host Nginx site for the behind-proxy mode
-scripts/             icons, password reset, Blu fixture, compose port guard (check-compose-ports.mjs)
+scripts/             icons, password reset, Blu fixture, compose port guard, remote CI runner (remote-check.sh)
 tests/               unit tests, database-level tests and the generated fake Blu statement fixture
 ```
